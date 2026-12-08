@@ -1,0 +1,1081 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Trash2,
+  Volume2,
+} from 'lucide-react';
+import type {
+  Beat,
+  ContentAngle,
+  GrowthLogEntry,
+  SfxType,
+  StudioProject,
+  StudioStep,
+  VisualType,
+} from './types/studio';
+import { buildFluxImageUrl, generateProjectFromPrompt } from './services/aiService';
+import { recommendAudioDirection } from './services/ttsService';
+import { deleteMediaBlob, loadMediaBlob, saveMediaBlob } from './services/storageService';
+import { audioEngine } from './engine/audioEngine';
+import { SoundStudio } from './components/SoundStudio';
+import { LiveViewport } from './components/LiveViewport';
+
+const STORAGE_KEY = 'devcast_studio_project_v2';
+const GROWTH_LOG_KEY = 'devcast_studio_growth_logs_v1';
+const VOICEOVER_BLOB_KEY = 'active_voiceover_blob';
+
+function createDefaultProject(): StudioProject {
+  const prompt1 =
+    'Moody cinematic software developer desk with dark ultrawide monitor showing glowing TypeScript code, cobalt rim lighting, shallow depth of field, 9:16 vertical';
+  const prompt2 =
+    'Minimalist dark server infrastructure rack with subtle indigo fiber glow, precision hardware photography, 9:16 vertical';
+
+  return {
+    angle: 'breakdown',
+    rawInput:
+      'Built a zero-cost short-form tech video studio inside the browser using HTML5 Canvas, Web Audio API auto-ducking, and Gemini AI.',
+    hooks: [
+      {
+        tag: 'Builder Proof',
+        text: 'I replaced five paid video tools with one browser canvas.',
+      },
+      {
+        tag: 'Curiosity Gap',
+        text: 'How a 9:16 video editor runs locally with zero render servers.',
+      },
+      {
+        tag: 'Fast Breakdown',
+        text: 'Inside the Web Audio and Canvas pipeline behind DevCast Studio.',
+      },
+    ],
+    beats: [
+      {
+        id: 'beat-default-1',
+        duration: 4,
+        narration: 'I replaced five paid video tools with one browser canvas.',
+        visualType: 'ai',
+        prompt: prompt1,
+        codeSnippet: '',
+        sfx: 'subdrop',
+        imageUrl: buildFluxImageUrl(prompt1, 101),
+      },
+      {
+        id: 'beat-default-2',
+        duration: 5,
+        narration: 'Every frame renders live at 1080p vertical with syntax-highlighted code cards.',
+        visualType: 'code',
+        prompt: prompt1,
+        codeSnippet: `const stream = canvas.captureStream(30);\nconst audio = engine.getExportStream();\n\nconst recorder = new MediaRecorder(\n  new MediaStream([...stream.getTracks(),\n    ...(audio?.getTracks() ?? [])])\n);\nrecorder.start();`,
+        sfx: 'keystroke',
+      },
+      {
+        id: 'beat-default-3',
+        duration: 5,
+        narration: 'Web Audio automatically ducks your synth beat whenever your voiceover speaks.',
+        visualType: 'ai',
+        prompt: prompt2,
+        codeSnippet: '',
+        sfx: 'whoosh',
+        imageUrl: buildFluxImageUrl(prompt2, 202),
+      },
+      {
+        id: 'beat-default-4',
+        duration: 4,
+        narration: 'Export straight to WebM and ship to Shorts, Reels, or TikTok in seconds.',
+        visualType: 'code',
+        prompt: prompt2,
+        codeSnippet: `// Zero monthly cloud render fees\nexport async function publishShort() {\n  return { format: "9:16", cost: "$0/mo" };\n}`,
+        sfx: 'keystroke',
+      },
+    ],
+    musicVibe: 'synthwave',
+    selectedTrack: null,
+    recommendation: {
+      recommendedSearch: 'dark synthwave cyberpunk',
+      vibeReason: 'Crisp 114 BPM synthwave pulse keeps technical breakdowns energetic and readable.',
+      voicePersona: 'Clear, analytical systems explainer',
+      voiceRate: 1.04,
+    },
+    captionStyle: 'pop',
+    autoDuck: true,
+    metadata: {
+      title: 'How I built a $0 in-browser short-form video studio',
+      caption:
+        'Combining HTML5 Canvas, Web Audio auto-ducking, and AI scripting inside a local-first browser studio.',
+      tags: '#coding #webdev #typescript #buildinpublic #softwareengineer',
+    },
+  };
+}
+
+function loadSavedProject(): StudioProject {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createDefaultProject();
+    const parsed = JSON.parse(raw) as Partial<StudioProject>;
+    if (!parsed.beats || !Array.isArray(parsed.beats) || parsed.beats.length === 0) {
+      return createDefaultProject();
+    }
+    return {
+      ...createDefaultProject(),
+      ...parsed,
+    };
+  } catch {
+    return createDefaultProject();
+  }
+}
+
+function loadGrowthLogs(): GrowthLogEntry[] {
+  try {
+    const raw = localStorage.getItem(GROWTH_LOG_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function App() {
+  const [step, setStep] = useState<StudioStep>('idea');
+  const [project, setProject] = useState<StudioProject>(loadSavedProject);
+  const [voiceoverUrl, setVoiceoverUrl] = useState<string | null>(null);
+  const [useBrowserSpeech, setUseBrowserSpeech] = useState(true);
+
+  const [generatingScript, setGeneratingScript] = useState(false);
+  const [scriptError, setScriptError] = useState<string | null>(null);
+
+  const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
+  const [exportedThumbUrl, setExportedThumbUrl] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [webhookSending, setWebhookSending] = useState(false);
+  const [webhookResult, setWebhookResult] = useState<string | null>(null);
+
+  const [growthLogs, setGrowthLogs] = useState<GrowthLogEntry[]>(loadGrowthLogs);
+  const [logPlatform, setLogPlatform] = useState<'TikTok' | 'Instagram Reels' | 'YouTube Shorts'>('YouTube Shorts');
+  const [logViews, setLogViews] = useState('');
+  const [logRetention, setLogRetention] = useState('');
+  const [logNotes, setLogNotes] = useState('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [project]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GROWTH_LOG_KEY, JSON.stringify(growthLogs));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [growthLogs]);
+
+  useEffect(() => {
+    void (async () => {
+      const blob = await loadMediaBlob(VOICEOVER_BLOB_KEY);
+      if (blob) {
+        setVoiceoverUrl(URL.createObjectURL(blob));
+      }
+    })();
+  }, []);
+
+  function handleVoiceoverChange(url: string | null, blob?: Blob | null) {
+    setVoiceoverUrl(url);
+    if (blob) {
+      void saveMediaBlob(VOICEOVER_BLOB_KEY, blob);
+    } else if (url === null) {
+      void deleteMediaBlob(VOICEOVER_BLOB_KEY);
+    }
+  }
+
+  async function handleGenerateProject() {
+    if (!project.rawInput.trim()) {
+      setScriptError('Enter a code snippet, commit diff, or tech topic first.');
+      return;
+    }
+
+    setGeneratingScript(true);
+    setScriptError(null);
+    try {
+      const groqKey = localStorage.getItem('dc_groq') || '';
+      const pollinationsKey = localStorage.getItem('dc_pollinations') || '';
+      const generated = await generateProjectFromPrompt(
+        project.rawInput,
+        project.angle,
+        '',
+        groqKey,
+        pollinationsKey,
+      );
+
+      const nextBeats = generated.beats && generated.beats.length > 0 ? generated.beats : project.beats;
+      const scriptText = nextBeats.map((b) => b.narration).join(' ');
+      const audioRec = await recommendAudioDirection(scriptText, project.angle, '', groqKey);
+
+      setProject((prev) => ({
+        ...prev,
+        hooks: generated.hooks && generated.hooks.length > 0 ? generated.hooks : prev.hooks,
+        beats: nextBeats,
+        musicVibe: generated.musicVibe ?? prev.musicVibe,
+        metadata: generated.metadata ?? prev.metadata,
+        recommendation: audioRec,
+      }));
+    } catch {
+      setScriptError('Could not generate script. Please try again.');
+    } finally {
+      setGeneratingScript(false);
+    }
+  }
+
+  function handleApplyHook(hookText: string) {
+    setProject((prev) => {
+      const updated = prev.beats.map((b, idx) =>
+        idx === 0 ? { ...b, narration: hookText } : b,
+      );
+      return { ...prev, beats: updated };
+    });
+    setStep('scenes');
+  }
+
+  function handleUpdateBeat(beatId: string, patch: Partial<Beat>) {
+    setProject((prev) => ({
+      ...prev,
+      beats: prev.beats.map((b) => (b.id === beatId ? { ...b, ...patch } : b)),
+    }));
+  }
+
+  function handleRegenerateBeatImage(beat: Beat) {
+    const pollinationsKey = localStorage.getItem('dc_pollinations') || '';
+    const seed = Math.floor(Math.random() * 9000) + 100;
+    const nextUrl = buildFluxImageUrl(beat.prompt, seed, pollinationsKey);
+    handleUpdateBeat(beat.id, { imageUrl: nextUrl, visualType: 'ai' });
+  }
+
+  function handleAddBeat() {
+    const prompt = 'Minimalist dark developer workstation monitor showing clean terminal logs, subtle blue light, 9:16 vertical';
+    const newBeat: Beat = {
+      id: `beat-${Date.now()}`,
+      duration: 4,
+      narration: 'Here is the final takeaway to apply in your next build.',
+      visualType: 'code',
+      prompt,
+      codeSnippet: `// Ready to deploy\nexport const ready = true;`,
+      sfx: 'whoosh',
+      imageUrl: buildFluxImageUrl(prompt, Math.floor(Math.random() * 500) + 50),
+    };
+    setProject((prev) => ({ ...prev, beats: [...prev.beats, newBeat] }));
+  }
+
+  function handleDeleteBeat(beatId: string) {
+    setProject((prev) => {
+      if (prev.beats.length <= 1) return prev;
+      return { ...prev, beats: prev.beats.filter((b) => b.id !== beatId) };
+    });
+  }
+
+  function handleResetProject() {
+    const fresh = createDefaultProject();
+    setProject(fresh);
+    handleVoiceoverChange(null, null);
+    setExportedVideoUrl(null);
+    setExportedThumbUrl(null);
+    setStep('idea');
+  }
+
+  async function handleCopyText(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1600);
+    } catch {
+      // Ignore clipboard failure
+    }
+  }
+
+  function handleDownloadMetadataBundle() {
+    const txt = [
+      `TITLE: ${project.metadata.title}`,
+      '',
+      'CAPTION:',
+      project.metadata.caption,
+      '',
+      `HASHTAGS: ${project.metadata.tags}`,
+      '',
+      'BEAT SCRIPT:',
+      ...project.beats.map(
+        (b, i) => `S${i + 1} (${b.duration}s | ${b.visualType} | SFX: ${b.sfx}): ${b.narration}`,
+      ),
+    ].join('\n');
+
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `devcast-metadata-${Date.now()}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    if (exportedThumbUrl) {
+      const thumbLink = document.createElement('a');
+      thumbLink.href = exportedThumbUrl;
+      thumbLink.download = `devcast-cover-${Date.now()}.png`;
+      thumbLink.click();
+    }
+
+    if (exportedVideoUrl) {
+      const vidLink = document.createElement('a');
+      vidLink.href = exportedVideoUrl;
+      vidLink.download = `devcast-short-${Date.now()}.webm`;
+      vidLink.click();
+    }
+  }
+
+  async function handleDispatchWebhook() {
+    if (!webhookUrl.trim()) {
+      setWebhookResult('Enter a public HTTPS webhook URL first.');
+      return;
+    }
+
+    setWebhookSending(true);
+    setWebhookResult(null);
+    try {
+      const res = await fetch('/api/webhook/dispatch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          webhookUrl: webhookUrl.trim(),
+          payload: {
+            source: 'DevCast Studio',
+            angle: project.angle,
+            metadata: project.metadata,
+            totalDurationSec: project.beats.reduce((s, b) => s + b.duration, 0),
+            beats: project.beats.map((b, i) => ({
+              scene: i + 1,
+              duration: b.duration,
+              visualType: b.visualType,
+              narration: b.narration,
+              sfx: b.sfx,
+            })),
+          },
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; status?: number; error?: string };
+      if (res.ok && data.ok) {
+        setWebhookResult(`Dispatched successfully (HTTP ${data.status ?? 200}).`);
+      } else {
+        setWebhookResult(data.error || `Webhook returned HTTP ${data.status ?? res.status}.`);
+      }
+    } catch {
+      setWebhookResult('Failed to reach webhook relay.');
+    } finally {
+      setWebhookSending(false);
+    }
+  }
+
+  function handleAddGrowthLog() {
+    const views = Math.max(0, Number(logViews) || 0);
+    const retention = Math.max(0, Math.min(100, Number(logRetention) || 0));
+    const entry: GrowthLogEntry = {
+      id: `log-${Date.now()}`,
+      date: new Date().toISOString().slice(0, 10),
+      platform: logPlatform,
+      title: project.metadata.title,
+      views,
+      retentionPct: retention,
+      notes: logNotes.trim() || 'Posted vertical short.',
+    };
+    setGrowthLogs((prev) => [entry, ...prev]);
+    setLogViews('');
+    setLogRetention('');
+    setLogNotes('');
+  }
+
+  const totalSec = project.beats.reduce((sum, b) => sum + b.duration, 0);
+
+  return (
+    <div className="min-h-screen bg-[#09090b] text-[#f4f4f5] flex flex-col">
+      {/* Strict 3-Zone Top Header */}
+      <header className="border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => setStep('idea')}
+            className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            DevCast Studio
+          </button>
+
+          <nav className="flex items-center gap-6 overflow-x-auto">
+            {([
+              { id: 'idea', label: '1. Idea' },
+              { id: 'scenes', label: '2. Scenes' },
+              { id: 'sound', label: '3. Music & Voice' },
+              { id: 'publish', label: '4. Post' },
+            ] as const).map((tab) => {
+              const active = step === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStep(tab.id)}
+                  className={`py-1.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'border-indigo-500 text-white'
+                      : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={handleResetProject}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            New Draft
+          </button>
+        </div>
+      </header>
+
+      {/* Main Studio Split Layout */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="lg:col-span-8 space-y-6">
+          {/* Unboxed Studio Context Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-zinc-800/70">
+            <div className="flex items-center gap-2 text-xs text-zinc-400 font-mono">
+              <span>{project.beats.length} scenes</span>
+              <span aria-hidden="true">·</span>
+              <span>{totalSec}s total</span>
+              <span aria-hidden="true">·</span>
+              <span>9:16 vertical</span>
+              <span aria-hidden="true">·</span>
+              <span>Local browser storage</span>
+            </div>
+            <div className="text-xs text-zinc-400">
+              Angle: <span className="text-zinc-200 font-medium capitalize">{project.angle}</span>
+            </div>
+          </div>
+
+          {/* Step 1: Idea & Hook Lab */}
+          {step === 'idea' && (
+            <div className="space-y-6">
+              <section className="rounded-xl border border-zinc-800 bg-[#111116] p-6 space-y-5">
+                <div>
+                  <h1 className="text-xl font-bold text-white">Idea &amp; Hook Lab</h1>
+                  <p className="text-sm text-zinc-400 mt-1">
+                    Paste raw code, a git commit note, or a technical opinion to generate hooks and timed scenes.
+                  </p>
+                </div>
+
+                {/* Angle Selector */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {([
+                    {
+                      id: 'build',
+                      title: 'Builder Log',
+                      desc: 'How I built or fixed this',
+                    },
+                    {
+                      id: 'breakdown',
+                      title: 'Tech Breakdown',
+                      desc: 'How it works under the hood',
+                    },
+                    {
+                      id: 'review',
+                      title: 'Hot Take / Review',
+                      desc: 'Sharp comparison or verdict',
+                    },
+                  ] as const).map((item) => {
+                    const active = project.angle === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          setProject((prev) => ({ ...prev, angle: item.id as ContentAngle }))
+                        }
+                        className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                          active
+                            ? 'border-indigo-500 bg-indigo-500/10'
+                            : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-zinc-100">{item.title}</div>
+                        <div className="text-xs text-zinc-400 mt-0.5">{item.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <label htmlFor="raw-input" className="block text-xs font-medium text-zinc-300 mb-2">
+                    Source Input (Code, Commit Log, or Topic)
+                  </label>
+                  <textarea
+                    id="raw-input"
+                    rows={5}
+                    value={project.rawInput}
+                    onChange={(e) =>
+                      setProject((prev) => ({ ...prev, rawInput: e.target.value }))
+                    }
+                    placeholder="Paste a TypeScript snippet, commit message, or explain what you shipped today..."
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3.5 text-sm text-zinc-100 font-mono placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                {scriptError && <p className="text-xs text-rose-400">{scriptError}</p>}
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateProject()}
+                    disabled={generatingScript}
+                    className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {generatingScript ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    {generatingScript ? 'Generating Hooks & Scenes...' : 'Generate Hooks & Scenes'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setStep('scenes')}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+                  >
+                    Open Storyboard
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </section>
+
+              {/* Generated 3 Hook Angles */}
+              <section className="space-y-3">
+                <h2 className="text-sm font-semibold text-zinc-200">
+                  Opening Hooks (First 3 Seconds)
+                </h2>
+                <div className="grid grid-cols-1 gap-3">
+                  {project.hooks.map((hook, idx) => (
+                    <div
+                      key={`${hook.tag}-${idx}`}
+                      className="rounded-xl border border-zinc-800 bg-[#111116] p-4 flex flex-wrap items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="text-xs font-medium text-indigo-400">
+                          {hook.tag}
+                        </div>
+                        <p className="text-sm font-medium text-zinc-100">
+                          &ldquo;{hook.text}&rdquo;
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyHook(hook.text)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Use in Scene 1
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* Step 2: Beat-by-Beat Storyboard */}
+          {step === 'scenes' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-bold text-white">Beat-by-Beat Storyboard</h1>
+                  <p className="text-sm text-zinc-400 mt-0.5">
+                    Edit spoken narration, visual slide type, code snippets, and transition SFX per scene.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddBeat}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Scene
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {project.beats.map((beat, idx) => (
+                  <article
+                    key={beat.id}
+                    className="rounded-xl border border-zinc-800 bg-[#111116] p-5 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
+                        <span className="font-semibold text-zinc-100">Scene {idx + 1}</span>
+                        <span aria-hidden="true">·</span>
+                        <label className="inline-flex items-center gap-1.5">
+                          <span>Duration</span>
+                          <input
+                            type="number"
+                            min={2}
+                            max={12}
+                            value={beat.duration}
+                            onChange={(e) =>
+                              handleUpdateBeat(beat.id, {
+                                duration: Math.max(2, Math.min(12, Number(e.target.value) || 4)),
+                              })
+                            }
+                            className="w-14 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 font-mono"
+                          />
+                          <span>s</span>
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {/* Visual Mode Toggle */}
+                        <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+                          {([
+                            { id: 'ai', label: 'AI Visual', icon: ImageIcon },
+                            { id: 'code', label: 'Code Card', icon: Code2 },
+                          ] as const).map((mode) => {
+                            const Icon = mode.icon;
+                            const active = beat.visualType === mode.id;
+                            return (
+                              <button
+                                key={mode.id}
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateBeat(beat.id, {
+                                    visualType: mode.id as VisualType,
+                                  })
+                                }
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                  active
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                <Icon className="w-3.5 h-3.5" />
+                                {mode.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Transition SFX */}
+                        <select
+                          value={beat.sfx}
+                          onChange={(e) => {
+                            const nextSfx = e.target.value as SfxType;
+                            handleUpdateBeat(beat.id, { sfx: nextSfx });
+                            audioEngine.playSfx(nextSfx);
+                          }}
+                          className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                        >
+                          <option value="none">SFX: None</option>
+                          <option value="subdrop">SFX: Sub-Drop</option>
+                          <option value="whoosh">SFX: Whoosh</option>
+                          <option value="keystroke">SFX: Keystroke</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => audioEngine.playSfx(beat.sfx)}
+                          aria-label="Test SFX"
+                          title="Audition SFX"
+                          className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+
+                        {project.beats.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBeat(beat.id)}
+                            aria-label="Delete scene"
+                            className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                        Narration &amp; Captions
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={beat.narration}
+                        onChange={(e) =>
+                          handleUpdateBeat(beat.id, { narration: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+
+                    {beat.visualType === 'ai' ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                        <div className="sm:col-span-9 space-y-2">
+                          <label className="block text-xs font-medium text-zinc-400">
+                            Flux AI B-Roll Prompt
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={beat.prompt}
+                            onChange={(e) =>
+                              handleUpdateBeat(beat.id, { prompt: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-200 focus:border-indigo-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRegenerateBeatImage(beat)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Regenerate Flux Visual
+                          </button>
+                        </div>
+                        <div className="sm:col-span-3 aspect-9/16 max-w-24 rounded-lg border border-zinc-800 bg-zinc-950 overflow-hidden flex items-center justify-center mx-auto sm:ml-auto">
+                          {beat.imageUrl ? (
+                            <img
+                              src={beat.imageUrl}
+                              alt={`Scene ${idx + 1} visual`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Layers className="w-5 h-5 text-zinc-600" />
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                          Code Card Snippet (Rendered to 1080p Terminal Slide)
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={beat.codeSnippet}
+                          onChange={(e) =>
+                            handleUpdateBeat(beat.id, { codeSnippet: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs text-emerald-300 font-mono focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setStep('sound')}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors cursor-pointer"
+                >
+                  Next: Music &amp; Voice
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 3: Sound Studio */}
+          {step === 'sound' && (
+            <div className="space-y-6">
+              <SoundStudio
+                project={project}
+                onUpdateProject={setProject}
+                voiceoverUrl={voiceoverUrl}
+                onVoiceoverChange={handleVoiceoverChange}
+                useBrowserSpeech={useBrowserSpeech}
+                onToggleBrowserSpeech={setUseBrowserSpeech}
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setStep('publish')}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors cursor-pointer"
+                >
+                  Next: Publish Pack
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 4: Publish Pack & Growth Tracker */}
+          {step === 'publish' && (
+            <div className="space-y-6">
+              <section className="rounded-xl border border-zinc-800 bg-[#111116] p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-xl font-bold text-white">Publish &amp; Growth Pack</h1>
+                    <p className="text-sm text-zinc-400 mt-0.5">
+                      Copy platform metadata, download your asset bundle, or dispatch to an automation webhook.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadMetadataBundle}
+                    className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download Asset Bundle
+                  </button>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-medium text-zinc-300">Video Title</label>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText('title', project.metadata.title)}
+                        className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                      >
+                        {copiedKey === 'title' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedKey === 'title' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={project.metadata.title}
+                      onChange={(e) =>
+                        setProject((prev) => ({
+                          ...prev,
+                          metadata: { ...prev.metadata, title: e.target.value },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-medium text-zinc-300">Caption / Description</label>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText('caption', project.metadata.caption)}
+                        className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                      >
+                        {copiedKey === 'caption' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedKey === 'caption' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={project.metadata.caption}
+                      onChange={(e) =>
+                        setProject((prev) => ({
+                          ...prev,
+                          metadata: { ...prev.metadata, caption: e.target.value },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-medium text-zinc-300">Hashtags</label>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText('tags', project.metadata.tags)}
+                        className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                      >
+                        {copiedKey === 'tags' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedKey === 'tags' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={project.metadata.tags}
+                      onChange={(e) =>
+                        setProject((prev) => ({
+                          ...prev,
+                          metadata: { ...prev.metadata, tags: e.target.value },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 font-mono focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {exportedVideoUrl && (
+                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs text-emerald-300">
+                      <Film className="w-4 h-4" />
+                      <span>Rendered .webm video is ready for download in your asset bundle.</span>
+                    </div>
+                    <a
+                      href={exportedVideoUrl}
+                      download={`devcast-short-${Date.now()}.webm`}
+                      className="text-xs font-semibold text-white underline underline-offset-4 whitespace-nowrap"
+                    >
+                      Save .webm
+                    </a>
+                  </div>
+                )}
+              </section>
+
+              {/* Webhook Dispatch */}
+              <section className="rounded-xl border border-zinc-800 bg-[#111116] p-5 space-y-3">
+                <h2 className="text-sm font-semibold text-zinc-100">
+                  Scheduler Webhook Relay (n8n / Make / Zapier)
+                </h2>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="url"
+                    value={webhookUrl}
+                    onChange={(e) => setWebhookUrl(e.target.value)}
+                    placeholder="https://hook.us1.make.com/..."
+                    className="flex-1 min-w-56 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleDispatchWebhook()}
+                    disabled={webhookSending}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-100 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {webhookSending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    Send Payload
+                  </button>
+                </div>
+                {webhookResult && (
+                  <p className="text-xs text-zinc-400">{webhookResult}</p>
+                )}
+              </section>
+
+              {/* Post-Publish Retention Tracker */}
+              <section className="rounded-xl border border-zinc-800 bg-[#111116] p-5 space-y-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    Retention Diagnostic Log
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Track post-publish views and 3-second retention locally across uploads.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <select
+                    value={logPlatform}
+                    onChange={(e) =>
+                      setLogPlatform(
+                        e.target.value as 'TikTok' | 'Instagram Reels' | 'YouTube Shorts',
+                      )
+                    }
+                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
+                  >
+                    <option value="YouTube Shorts">YouTube Shorts</option>
+                    <option value="TikTok">TikTok</option>
+                    <option value="Instagram Reels">Instagram Reels</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    value={logViews}
+                    onChange={(e) => setLogViews(e.target.value)}
+                    placeholder="Views"
+                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 font-mono"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={logRetention}
+                    onChange={(e) => setLogRetention(e.target.value)}
+                    placeholder="Retention %"
+                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddGrowthLog}
+                    className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-950 hover:bg-white cursor-pointer"
+                  >
+                    Log Result
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  value={logNotes}
+                  onChange={(e) => setLogNotes(e.target.value)}
+                  placeholder="Diagnostic note (e.g. Hook held 74% past 3s, code card boosted saves)"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600"
+                />
+
+                {growthLogs.length > 0 ? (
+                  <div className="divide-y divide-zinc-800/80 border border-zinc-800/80 rounded-lg overflow-hidden">
+                    {growthLogs.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="px-3.5 py-2.5 bg-zinc-950/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-zinc-200 truncate">{entry.title}</div>
+                          <div className="text-zinc-500 mt-0.5">
+                            {entry.platform} · {entry.date} · {entry.notes}
+                          </div>
+                        </div>
+                        <div className="font-mono text-zinc-300 shrink-0">
+                          {entry.views.toLocaleString()} views · {entry.retentionPct}% ret
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-500">
+                    No post-publish metrics logged yet.
+                  </p>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Live 9:16 Viewport */}
+        <div className="lg:col-span-4 lg:sticky lg:top-22">
+          <LiveViewport
+            project={project}
+            voiceoverUrl={voiceoverUrl}
+            useBrowserSpeech={useBrowserSpeech}
+            onUpdateCaptionStyle={(captionStyle) =>
+              setProject((prev) => ({ ...prev, captionStyle }))
+            }
+            onVideoExported={(videoUrl, thumbUrl) => {
+              setExportedVideoUrl(videoUrl);
+              setExportedThumbUrl(thumbUrl);
+            }}
+          />
+        </div>
+      </main>
+    </div>
+  );
+}

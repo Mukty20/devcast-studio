@@ -1,0 +1,692 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AudioWaveform,
+  Check,
+  Loader2,
+  Mic,
+  Music2,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  Volume2,
+  Wand2,
+} from 'lucide-react';
+import type { MusicTrack, MusicVibe, StudioProject } from '../types/studio';
+import { searchTrendingMusic } from '../services/musicService';
+import {
+  generateGeminiVoiceover,
+  generateHuggingFaceVoiceover,
+  recommendAudioDirection,
+  transcribeAudioBlob,
+} from '../services/ttsService';
+import { audioEngine } from '../engine/audioEngine';
+
+interface SoundStudioProps {
+  project: StudioProject;
+  onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
+  voiceoverUrl: string | null;
+  onVoiceoverChange: (url: string | null, blob?: Blob | null) => void;
+  useBrowserSpeech: boolean;
+  onToggleBrowserSpeech: (enabled: boolean) => void;
+}
+
+const VIRAL_PRESETS = [
+  { label: 'Viral Phonk', query: 'drift phonk instrumental' },
+  { label: 'Dark Synthwave', query: 'dark synthwave cyberpunk' },
+  { label: 'Lo-Fi Coding', query: 'lofi hip hop coding beats' },
+  { label: 'Cyberpunk Tech', query: 'cyberpunk electronic instrumental' },
+  { label: 'Suspense Tension', query: 'cinematic tech tension beat' },
+];
+
+const HF_MODELS = [
+  { id: 'facebook/mms-tts-eng', label: 'Meta MMS English (Fast)' },
+  { id: 'espnet/kan-bayashi_ljspeech_vits', label: 'ESPnet VITS LJSpeech' },
+  { id: 'microsoft/speecht5_tts', label: 'Microsoft SpeechT5' },
+];
+
+const GEMINI_VOICES = [
+  { id: 'Kore', label: 'Kore (Crisp Studio)' },
+  { id: 'Puck', label: 'Puck (Upbeat Creator)' },
+  { id: 'Charon', label: 'Charon (Deep Tech)' },
+  { id: 'Fenrir', label: 'Fenrir (Bold Reviewer)' },
+  { id: 'Zephyr', label: 'Zephyr (Calm Explainer)' },
+];
+
+export function SoundStudio({
+  project,
+  onUpdateProject,
+  voiceoverUrl,
+  onVoiceoverChange,
+  useBrowserSpeech,
+  onToggleBrowserSpeech,
+}: SoundStudioProps) {
+  const [searchQuery, setSearchQuery] = useState(
+    project.recommendation.recommendedSearch || 'dark synthwave cyberpunk',
+  );
+  const [tracks, setTracks] = useState<MusicTrack[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
+
+  const [recommending, setRecommending] = useState(false);
+  const [geminiVoice, setGeminiVoice] = useState('Kore');
+  const [hfModel, setHfModel] = useState(HF_MODELS[0].id);
+  const [generatingGeminiVo, setGeneratingGeminiVo] = useState(false);
+  const [generatingHfVo, setGeneratingHfVo] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [voStatus, setVoStatus] = useState<string | null>(null);
+
+  const [recording, setRecording] = useState(false);
+  const [auditioningSynth, setAuditioningSynth] = useState(false);
+
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const lastRecordedBlobRef = useRef<Blob | null>(null);
+
+  useEffect(() => {
+    void runMusicSearch(project.recommendation.recommendedSearch || 'dark synthwave cyberpunk');
+    return () => {
+      audioEngine.stopSynthLoop();
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+      }
+    };
+  }, []);
+
+  async function runMusicSearch(queryToRun: string) {
+    setSearchQuery(queryToRun);
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const jamendoId = localStorage.getItem('dc_jamendo') || '';
+      const results = await searchTrendingMusic(queryToRun, jamendoId);
+      setTracks(results);
+      if (results.length === 0) {
+        setSearchError('No preview tracks matched that search. Try a preset below or use the built-in synth.');
+      }
+    } catch {
+      setSearchError('Could not load music search results. Built-in synth beats remain ready.');
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  function handleTogglePreview(track: MusicTrack) {
+    const audioEl = previewAudioRef.current;
+    if (!audioEl) return;
+
+    if (previewTrackId === track.id) {
+      audioEl.pause();
+      setPreviewTrackId(null);
+      return;
+    }
+
+    if (auditioningSynth) {
+      audioEngine.stopSynthLoop();
+      setAuditioningSynth(false);
+    }
+
+    audioEl.src = track.previewUrl;
+    audioEl.volume = 0.75;
+    void audioEl.play().catch(() => {
+      setSearchError('Preview stream could not play in this browser tab.');
+    });
+    setPreviewTrackId(track.id);
+  }
+
+  function handleSelectTrack(track: MusicTrack) {
+    onUpdateProject((prev) => ({
+      ...prev,
+      selectedTrack: prev.selectedTrack?.id === track.id ? null : track,
+    }));
+  }
+
+  function handleSelectSynthVibe(vibe: MusicVibe) {
+    onUpdateProject((prev) => ({
+      ...prev,
+      musicVibe: vibe,
+      selectedTrack: null,
+    }));
+  }
+
+  function handleToggleSynthAudition() {
+    if (auditioningSynth) {
+      audioEngine.stopSynthLoop();
+      setAuditioningSynth(false);
+      return;
+    }
+    if (previewAudioRef.current && previewTrackId) {
+      previewAudioRef.current.pause();
+      setPreviewTrackId(null);
+    }
+    audioEngine.startSynthLoop(project.musicVibe, false);
+    setAuditioningSynth(true);
+  }
+
+  async function handleRefreshRecommendation() {
+    setRecommending(true);
+    try {
+      const fullScript = project.beats.map((b) => b.narration).join(' ');
+      const groqKey = localStorage.getItem('dc_groq') || '';
+      const rec = await recommendAudioDirection(fullScript, project.angle, '', groqKey);
+      onUpdateProject((prev) => ({
+        ...prev,
+        recommendation: rec,
+      }));
+    } finally {
+      setRecommending(false);
+    }
+  }
+
+  async function handleGenerateGeminiVoice() {
+    const fullScript = project.beats.map((b) => b.narration.trim()).filter(Boolean).join(' ');
+    if (!fullScript) {
+      setVoStatus('Add narration lines to your scenes first.');
+      return;
+    }
+
+    setGeneratingGeminiVo(true);
+    setVoStatus('Synthesizing studio voiceover...');
+    try {
+      const result = await generateGeminiVoiceover(
+        fullScript,
+        geminiVoice,
+        project.recommendation.voicePersona || 'Clear, energetic tech creator narration',
+      );
+      if (result) {
+        lastRecordedBlobRef.current = result.blob;
+        onVoiceoverChange(result.url, result.blob);
+        setVoStatus(`Gemini voice (${geminiVoice}) ready and synced to timeline.`);
+      } else {
+        setVoStatus('Voice synthesis unavailable right now. Use Mic Recording or Browser Speech below.');
+      }
+    } finally {
+      setGeneratingGeminiVo(false);
+    }
+  }
+
+  async function handleGenerateHfVoice() {
+    const fullScript = project.beats.map((b) => b.narration.trim()).filter(Boolean).join(' ');
+    if (!fullScript) {
+      setVoStatus('Add narration lines to your scenes first.');
+      return;
+    }
+    const hfToken = localStorage.getItem('dc_hf') || '';
+    if (!hfToken) {
+      setVoStatus('No Hugging Face token found in storage. Use Gemini AI Voice or Mic Recording.');
+      return;
+    }
+
+    setGeneratingHfVo(true);
+    setVoStatus('Requesting Hugging Face inference...');
+    try {
+      const url = await generateHuggingFaceVoiceover(fullScript, hfToken, hfModel);
+      if (url) {
+        onVoiceoverChange(url, null);
+        setVoStatus('Hugging Face voiceover ready.');
+      } else {
+        setVoStatus('Hugging Face model is warming up or unavailable. Try Gemini AI Voice instead.');
+      }
+    } finally {
+      setGeneratingHfVo(false);
+    }
+  }
+
+  async function handleToggleMicRecording() {
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordedChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size > 0) {
+          lastRecordedBlobRef.current = blob;
+          const url = URL.createObjectURL(blob);
+          onVoiceoverChange(url, blob);
+          setVoStatus('Mic voiceover captured and attached to timeline.');
+        }
+      };
+
+      recorder.start();
+      setRecording(true);
+      setVoStatus('Recording microphone... speak your script naturally.');
+    } catch {
+      setVoStatus('Microphone permission denied or unavailable.');
+    }
+  }
+
+  async function handleTranscribeVoiceover() {
+    const blob = lastRecordedBlobRef.current;
+    if (!blob) {
+      setVoStatus('Record a microphone take first to transcribe it.');
+      return;
+    }
+
+    setTranscribing(true);
+    setVoStatus('Transcribing voiceover into scene captions...');
+    try {
+      const transcript = await transcribeAudioBlob(blob);
+      if (!transcript) {
+        setVoStatus('Transcription unavailable right now.');
+        return;
+      }
+
+      const sentences = transcript
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      if (sentences.length > 0) {
+        onUpdateProject((prev) => {
+          const updatedBeats = prev.beats.map((beat, idx) => ({
+            ...beat,
+            narration: sentences[idx] || (idx === 0 ? transcript : beat.narration),
+          }));
+          return { ...prev, beats: updatedBeats };
+        });
+        setVoStatus('Transcript synced across your scene narration lines.');
+      }
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <audio
+        ref={previewAudioRef}
+        onEnded={() => setPreviewTrackId(null)}
+        className="hidden"
+      />
+
+      {/* AI Audio Director Recommendation Banner */}
+      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5 max-w-xl">
+            <div className="flex items-center gap-2 text-xs font-medium text-indigo-400">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI Audio Director</span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <span className="font-mono text-zinc-400">
+                {project.recommendation.voiceRate.toFixed(2)}x pace
+              </span>
+            </div>
+            <h3 className="text-base font-semibold text-zinc-100">
+              Recommended query: &ldquo;{project.recommendation.recommendedSearch}&rdquo;
+            </h3>
+            <p className="text-sm text-zinc-400 leading-relaxed">
+              {project.recommendation.vibeReason}
+            </p>
+            <p className="text-xs text-zinc-500">
+              Voice persona: {project.recommendation.voicePersona}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleRefreshRecommendation()}
+              disabled={recommending}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${recommending ? 'animate-spin' : ''}`} />
+              Re-analyze
+            </button>
+            <button
+              type="button"
+              onClick={() => void runMusicSearch(project.recommendation.recommendedSearch)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" />
+              Load Recommended Beat
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Music Search & Built-In Synth Grid */}
+      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">Background Music &amp; Synth Engine</h3>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Search live previews or switch to the zero-latency procedural beat synthesizer.
+            </p>
+          </div>
+          {project.selectedTrack ? (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateProject((prev) => ({ ...prev, selectedTrack: null }))
+              }
+              className="text-xs text-zinc-400 hover:text-zinc-200 underline underline-offset-4 cursor-pointer whitespace-nowrap"
+            >
+              Clear track (use synth)
+            </button>
+          ) : null}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runMusicSearch(searchQuery);
+          }}
+          className="flex gap-2"
+        >
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search beats (e.g. phonk, dark synthwave, lofi coding)..."
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 pl-9 pr-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={searching}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Music2 className="w-3.5 h-3.5" />}
+            Search Beats
+          </button>
+        </form>
+
+        {/* Viral Presets */}
+        <div className="flex flex-wrap gap-2">
+          {VIRAL_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => void runMusicSearch(preset.query)}
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                searchQuery.toLowerCase() === preset.query.toLowerCase()
+                  ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-300'
+                  : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Playable Track Results */}
+        {searchError && (
+          <p className="text-xs text-amber-400">{searchError}</p>
+        )}
+
+        {tracks.length > 0 && (
+          <div className="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto pr-1">
+            {tracks.map((track) => {
+              const isSelected = project.selectedTrack?.id === track.id;
+              const isPreviewing = previewTrackId === track.id;
+              return (
+                <div
+                  key={track.id}
+                  className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                    isSelected
+                      ? 'border-indigo-500 bg-indigo-500/10'
+                      : 'border-zinc-800/80 bg-zinc-950/70 hover:border-zinc-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-md bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                      {track.artwork ? (
+                        <img
+                          src={track.artwork}
+                          alt={track.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Music2 className="w-4 h-4 text-zinc-600" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-zinc-100 truncate">
+                        {track.title}
+                      </p>
+                      <div className="flex items-center gap-1.5 text-xs text-zinc-500 truncate">
+                        <span className="truncate">{track.artist}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="whitespace-nowrap">{track.source}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePreview(track)}
+                      aria-label={isPreviewing ? 'Pause preview' : 'Play preview'}
+                      className="w-8 h-8 rounded-lg border border-zinc-800 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer"
+                    >
+                      {isPreviewing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTrack(track)}
+                      className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white'
+                          : 'border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                      }`}
+                    >
+                      {isSelected ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          Selected
+                        </>
+                      ) : (
+                        'Use Track'
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Fallback Procedural Synth Vibe Selector */}
+        <div className="pt-3 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-zinc-400 mr-1">
+              Built-in Synth Vibe:
+            </span>
+            {([
+              { id: 'phonk', label: 'Phonk · 128 BPM' },
+              { id: 'synthwave', label: 'Synthwave · 114 BPM' },
+              { id: 'lofi', label: 'Lo-Fi · 88 BPM' },
+            ] as const).map((vibe) => {
+              const active = !project.selectedTrack && project.musicVibe === vibe.id;
+              return (
+                <button
+                  key={vibe.id}
+                  type="button"
+                  onClick={() => handleSelectSynthVibe(vibe.id)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {vibe.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleSynthAudition}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {auditioningSynth ? <Square className="w-3 h-3 text-rose-400" /> : <AudioWaveform className="w-3.5 h-3.5 text-emerald-400" />}
+            {auditioningSynth ? 'Stop Synth' : 'Test Synth Beat'}
+          </button>
+        </div>
+      </section>
+
+      {/* AI Voiceover & Mic Narration */}
+      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">AI Voiceover &amp; Mic Narration</h3>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Generate a studio voiceover, record your mic directly, or enable browser speech synthesis.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={project.autoDuck}
+              onChange={(e) =>
+                onUpdateProject((prev) => ({ ...prev, autoDuck: e.target.checked }))
+              }
+              className="rounded border-zinc-700 bg-zinc-900 text-indigo-500 focus:ring-indigo-500"
+            />
+            Auto-duck music (-12dB) under voice
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {/* Gemini Voiceover */}
+          <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-zinc-300">Gemini Studio Voice</span>
+              <select
+                value={geminiVoice}
+                onChange={(e) => setGeminiVoice(e.target.value)}
+                className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+              >
+                {GEMINI_VOICES.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleGenerateGeminiVoice()}
+              disabled={generatingGeminiVo}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {generatingGeminiVo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+              Generate Gemini AI Voice
+            </button>
+          </div>
+
+          {/* Hugging Face TTS Option */}
+          <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-zinc-300">Hugging Face TTS</span>
+              <select
+                value={hfModel}
+                onChange={(e) => setHfModel(e.target.value)}
+                className="max-w-44 truncate rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+              >
+                {HF_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleGenerateHfVoice()}
+              disabled={generatingHfVo}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {generatingHfVo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Volume2 className="w-3.5 h-3.5" />}
+              Generate HF AI Voice
+            </button>
+          </div>
+        </div>
+
+        {/* Mic Recorder + Speech Fallback */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleToggleMicRecording()}
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                recording
+                  ? 'bg-rose-600 text-white hover:bg-rose-500'
+                  : 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
+              }`}
+            >
+              {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-rose-400" />}
+              {recording ? 'Stop Recording' : 'Record Mic'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleTranscribeVoiceover()}
+              disabled={transcribing || !lastRecordedBlobRef.current}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
+            >
+              {transcribing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-400" />}
+              Sync Mic to Script
+            </button>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={useBrowserSpeech}
+              onChange={(e) => onToggleBrowserSpeech(e.target.checked)}
+              className="rounded border-zinc-700 bg-zinc-900 text-indigo-500 focus:ring-indigo-500"
+            />
+            Browser speech fallback (when no audio take)
+          </label>
+        </div>
+
+        {voStatus && (
+          <p className="text-xs text-zinc-400">{voStatus}</p>
+        )}
+
+        {voiceoverUrl && (
+          <div className="flex items-center gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+            <audio controls src={voiceoverUrl} className="h-8 flex-1" />
+            <button
+              type="button"
+              onClick={() => {
+                lastRecordedBlobRef.current = null;
+                onVoiceoverChange(null, null);
+                setVoStatus('Voiceover removed.');
+              }}
+              aria-label="Remove voiceover"
+              className="p-2 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

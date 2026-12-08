@@ -1,0 +1,6 @@
+{
+  "name": "DevCast Studio",
+  "description": "Local-first short-form tech video studio for scripting, syntax-highlighted code cards, AI voiceovers, beat mixing, and 9:16 browser video export.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
