@@ -72,13 +72,17 @@ class StudioAudioEngine {
     }
   }
 
-  public setSynthDuck(ducked: boolean): void {
+  public setSynthGain(gainNormalized: number): void {
     if (!this.ctx || !this.synthMasterGain) return;
-    const target = ducked ? 0.16 : 0.48;
-    this.synthMasterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
+    const clamped = Math.max(0, Math.min(1, gainNormalized));
+    this.synthMasterGain.gain.setTargetAtTime(clamped * 0.65, this.ctx.currentTime, 0.06);
   }
 
-  public startSynthLoop(vibe: MusicVibe, ducked = false): void {
+  public setSynthDuck(ducked: boolean): void {
+    this.setSynthGain(ducked ? 0.25 : 0.75);
+  }
+
+  public startSynthLoop(vibe: MusicVibe, duckedOrGain: boolean | number = false): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     void this.resume();
@@ -86,7 +90,11 @@ class StudioAudioEngine {
     this.stopSynthLoop();
     this.currentVibe = vibe;
     this.stepIndex = 0;
-    this.setSynthDuck(ducked);
+    if (typeof duckedOrGain === 'number') {
+      this.setSynthGain(duckedOrGain);
+    } else {
+      this.setSynthDuck(duckedOrGain);
+    }
 
     const bpm = vibe === 'phonk' ? 128 : vibe === 'synthwave' ? 114 : 88;
     const stepMs = (60 / bpm / 4) * 1000;

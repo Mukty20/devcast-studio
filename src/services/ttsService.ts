@@ -56,23 +56,49 @@ export async function generateGeminiVoiceover(
   }
 }
 
-export async function transcribeAudioBlob(blob: Blob): Promise<string | null> {
+export async function transcribeAudioDetailed(
+  blob: Blob,
+): Promise<{ transcript: string | null; error?: string }> {
   try {
     const audioBase64 = await blobToBase64(blob);
+    const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
     const res = await fetch('/api/ai/transcribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         audioBase64,
-        mimeType: blob.type || 'audio/webm',
+        mimeType: cleanMime,
       }),
     });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { transcript?: string };
-    return data.transcript?.trim() || null;
+    const data = (await res.json().catch(() => ({}))) as {
+      transcript?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      return {
+        transcript: null,
+        error: data.error || `Transcription failed (HTTP ${res.status}).`,
+      };
+    }
+    const transcript = data.transcript?.trim() || '';
+    if (!transcript) {
+      return {
+        transcript: null,
+        error: 'No speech detected in the recording. Try recording again closer to the mic.',
+      };
+    }
+    return { transcript };
   } catch {
-    return null;
+    return {
+      transcript: null,
+      error: 'Could not reach the transcription service.',
+    };
   }
+}
+
+export async function transcribeAudioBlob(blob: Blob): Promise<string | null> {
+  const result = await transcribeAudioDetailed(blob);
+  return result.transcript;
 }
 
 export async function generateHuggingFaceVoiceover(
@@ -81,7 +107,28 @@ export async function generateHuggingFaceVoiceover(
   modelId = 'facebook/mms-tts-eng',
 ): Promise<string | null> {
   const cleanScript = fullScript.trim();
-  if (!cleanScript || !hfToken.trim()) return null;
+  if (!cleanScript) return null;
+
+  if (!hfToken.trim()) {
+    try {
+      const res = await fetch('/api/ai/hf-tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: cleanScript, modelId }),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+      if (!data.audioBase64) return null;
+      const bytes = base64ToUint8Array(data.audioBase64);
+      const bufferCopy = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(bufferCopy).set(bytes);
+      const blob = new Blob([bufferCopy], { type: data.mimeType || 'audio/flac' });
+      if (blob.size <= 500) return null;
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  }
 
   try {
     const response = await fetch(

@@ -9,18 +9,182 @@ import type {
   VisualType,
 } from '../types/studio';
 
+export const STUDIO_BROLL_PRESETS = [
+  {
+    id: 'desk',
+    label: 'Dev Workstation',
+    url: '/src/assets/images/broll_dev_desk_1796770769639.jpg',
+  },
+  {
+    id: 'server',
+    label: 'Server Rack',
+    url: '/src/assets/images/broll_server_rack_1796770768786.jpg',
+  },
+  {
+    id: 'terminal',
+    label: 'Terminal Coding',
+    url: '/src/assets/images/broll_laptop_terminal_1796770768316.jpg',
+  },
+  {
+    id: 'chip',
+    label: 'Silicon Circuit',
+    url: '/src/assets/images/broll_chip_circuit_1796770768711.jpg',
+  },
+] as const;
+
+export function isLegacyBrokenImageUrl(url?: string): boolean {
+  if (!url) return false;
+  return (
+    url.includes('gen.pollinations.ai') ||
+    url.includes('image.pollinations.ai')
+  );
+}
+
 export function buildFluxImageUrl(
   prompt: string,
   seed = 42,
   pollinationsKey?: string,
 ): string {
-  const base = `https://gen.pollinations.ai/image/${encodeURIComponent(
-    prompt,
-  )}?width=540&height=960&seed=${seed}&model=flux`;
   if (pollinationsKey && pollinationsKey.trim().length > 0) {
-    return `${base}&key=${encodeURIComponent(pollinationsKey.trim())}`;
+    return `https://gen.pollinations.ai/image/${encodeURIComponent(
+      prompt,
+    )}?width=540&height=960&seed=${seed}&model=flux&key=${encodeURIComponent(
+      pollinationsKey.trim(),
+    )}`;
   }
-  return base;
+
+  const lower = prompt.toLowerCase();
+  if (lower.includes('server') || lower.includes('rack') || lower.includes('network')) {
+    return STUDIO_BROLL_PRESETS[1].url;
+  }
+  if (lower.includes('chip') || lower.includes('silicon') || lower.includes('pcb') || lower.includes('hardware')) {
+    return STUDIO_BROLL_PRESETS[3].url;
+  }
+  if (lower.includes('keyboard') || lower.includes('laptop') || lower.includes('terminal')) {
+    return STUDIO_BROLL_PRESETS[2].url;
+  }
+  const idx = Math.abs(seed) % STUDIO_BROLL_PRESETS.length;
+  return STUDIO_BROLL_PRESETS[idx].url;
+}
+
+function renderLocalPromptVisualDataUrl(prompt: string, seed: number): string {
+  if (typeof document === 'undefined') {
+    return STUDIO_BROLL_PRESETS[Math.abs(seed) % STUDIO_BROLL_PRESETS.length].url;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 540;
+  canvas.height = 960;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return STUDIO_BROLL_PRESETS[Math.abs(seed) % STUDIO_BROLL_PRESETS.length].url;
+  }
+
+  const palettes = [
+    ['#09090b', '#1e1b4b', '#312e81', '#6366f1', '#10b981'],
+    ['#09090b', '#0f172a', '#1e293b', '#38bdf8', '#818cf8'],
+    ['#09090b', '#18181b', '#27272a', '#f59e0b', '#3b82f6'],
+    ['#09090b', '#042f2e', '#115e59', '#10b981', '#38bdf8'],
+  ];
+  const palette = palettes[Math.abs(seed + prompt.length) % palettes.length];
+
+  const bg = ctx.createLinearGradient(0, 0, 540, 960);
+  bg.addColorStop(0, palette[0]);
+  bg.addColorStop(0.5, palette[1]);
+  bg.addColorStop(1, palette[0]);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 540, 960);
+
+  // Subtle architectural grid
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= 540; x += 36) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 960);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= 960; y += 36) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(540, y);
+    ctx.stroke();
+  }
+
+  // Focal atmospheric glow shifted by seed
+  const cx = 180 + (seed % 180);
+  const cy = 310 + ((seed * 7) % 180);
+  const glow = ctx.createRadialGradient(cx, cy, 20, cx, cy, 320);
+  glow.addColorStop(0, `${palette[3]}66`);
+  glow.addColorStop(0.55, `${palette[4]}22`);
+  glow.addColorStop(1, 'rgba(9, 9, 11, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 540, 960);
+
+  // Geometric layered studio rings & signal lines
+  ctx.strokeStyle = `${palette[3]}88`;
+  ctx.lineWidth = 2;
+  for (let r = 70; r <= 210; r += 45) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  for (let w = 0; w < 4; w++) {
+    ctx.beginPath();
+    ctx.strokeStyle = w % 2 === 0 ? `${palette[3]}aa` : `${palette[4]}88`;
+    ctx.lineWidth = 2.5;
+    const baseY = 470 + w * 26;
+    for (let x = 28; x <= 512; x += 8) {
+      const y = baseY + Math.sin(x * 0.02 + seed * 0.1 + w) * (22 + w * 6);
+      if (x === 28) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+export async function generateSceneImage(
+  prompt: string,
+  seed = Math.floor(Math.random() * 9000) + 100,
+): Promise<{ imageUrl: string; source: 'hf-flux' | 'gemini-svg' | 'local-studio'; notice?: string }> {
+  let serverNotice =
+    'Generated local studio visual. Pick a studio photo below or upload an image anytime.';
+
+  try {
+    const res = await fetch('/api/ai/image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      imageUrl?: string;
+      source?: 'hf-flux' | 'gemini-svg';
+      notice?: string;
+      error?: string;
+      needsHfToken?: boolean;
+    };
+    if (res.ok && data.imageUrl) {
+      return {
+        imageUrl: data.imageUrl,
+        source: data.source || 'hf-flux',
+        notice: data.notice,
+      };
+    }
+    if (data.error && !data.needsHfToken) {
+      serverNotice = `Live image API note: ${data.error} — using local studio visual instead.`;
+    }
+  } catch {
+    // Fall back to local studio render
+  }
+
+  return {
+    imageUrl: renderLocalPromptVisualDataUrl(prompt, seed),
+    source: 'local-studio',
+    notice: serverNotice,
+  };
 }
 
 interface RawAiBeat {

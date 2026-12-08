@@ -15,6 +15,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Upload,
   Volume2,
 } from 'lucide-react';
 import type {
@@ -26,7 +27,13 @@ import type {
   StudioStep,
   VisualType,
 } from './types/studio';
-import { buildFluxImageUrl, generateProjectFromPrompt } from './services/aiService';
+import {
+  STUDIO_BROLL_PRESETS,
+  buildFluxImageUrl,
+  generateProjectFromPrompt,
+  generateSceneImage,
+  isLegacyBrokenImageUrl,
+} from './services/aiService';
 import { recommendAudioDirection } from './services/ttsService';
 import { deleteMediaBlob, loadMediaBlob, saveMediaBlob } from './services/storageService';
 import { audioEngine } from './engine/audioEngine';
@@ -111,6 +118,8 @@ function createDefaultProject(): StudioProject {
     },
     captionStyle: 'pop',
     autoDuck: true,
+    musicVolume: 75,
+    duckLevel: 25,
     metadata: {
       title: 'How I built a $0 in-browser short-form video studio',
       caption:
@@ -128,9 +137,17 @@ function loadSavedProject(): StudioProject {
     if (!parsed.beats || !Array.isArray(parsed.beats) || parsed.beats.length === 0) {
       return createDefaultProject();
     }
+    const sanitizedBeats = parsed.beats.map((b, idx) =>
+      isLegacyBrokenImageUrl(b.imageUrl)
+        ? { ...b, imageUrl: buildFluxImageUrl(b.prompt || '', 101 + idx * 17) }
+        : b,
+    );
     return {
       ...createDefaultProject(),
       ...parsed,
+      beats: sanitizedBeats,
+      musicVolume: typeof parsed.musicVolume === 'number' ? parsed.musicVolume : 75,
+      duckLevel: typeof parsed.duckLevel === 'number' ? parsed.duckLevel : 25,
     };
   } catch {
     return createDefaultProject();
@@ -156,6 +173,8 @@ export default function App() {
 
   const [generatingScript, setGeneratingScript] = useState(false);
   const [scriptError, setScriptError] = useState<string | null>(null);
+  const [regeneratingBeatId, setRegeneratingBeatId] = useState<string | null>(null);
+  const [imageNotices, setImageNotices] = useState<Record<string, string>>({});
 
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
   const [exportedThumbUrl, setExportedThumbUrl] = useState<string | null>(null);
@@ -260,11 +279,37 @@ export default function App() {
     }));
   }
 
-  function handleRegenerateBeatImage(beat: Beat) {
-    const pollinationsKey = localStorage.getItem('dc_pollinations') || '';
-    const seed = Math.floor(Math.random() * 9000) + 100;
-    const nextUrl = buildFluxImageUrl(beat.prompt, seed, pollinationsKey);
-    handleUpdateBeat(beat.id, { imageUrl: nextUrl, visualType: 'ai' });
+  async function handleRegenerateBeatImage(beat: Beat) {
+    setRegeneratingBeatId(beat.id);
+    try {
+      const seed = Math.floor(Math.random() * 9000) + 100;
+      const result = await generateSceneImage(beat.prompt, seed);
+      handleUpdateBeat(beat.id, { imageUrl: result.imageUrl, visualType: 'ai' });
+      setImageNotices((prev) => {
+        const next = { ...prev };
+        if (result.notice) next[beat.id] = result.notice;
+        else delete next[beat.id];
+        return next;
+      });
+    } finally {
+      setRegeneratingBeatId(null);
+    }
+  }
+
+  function handleUploadBeatImage(beatId: string, file: File | undefined) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        handleUpdateBeat(beatId, { imageUrl: reader.result, visualType: 'ai' });
+        setImageNotices((prev) => {
+          const next = { ...prev };
+          delete next[beatId];
+          return next;
+        });
+      }
+    };
+    reader.readAsDataURL(file);
   }
 
   function handleAddBeat() {
@@ -738,10 +783,10 @@ export default function App() {
                     </div>
 
                     {beat.visualType === 'ai' ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
-                        <div className="sm:col-span-9 space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                        <div className="sm:col-span-9 space-y-2.5">
                           <label className="block text-xs font-medium text-zinc-400">
-                            Flux AI B-Roll Prompt
+                            AI Visual Prompt
                           </label>
                           <textarea
                             rows={2}
@@ -751,14 +796,60 @@ export default function App() {
                             }
                             className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-200 focus:border-indigo-500 focus:outline-none"
                           />
-                          <button
-                            type="button"
-                            onClick={() => handleRegenerateBeatImage(beat)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            Regenerate Flux Visual
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleRegenerateBeatImage(beat)}
+                              disabled={regeneratingBeatId === beat.id}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                            >
+                              {regeneratingBeatId === beat.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              )}
+                              {regeneratingBeatId === beat.id ? 'Generating...' : 'Generate AI Visual'}
+                            </button>
+
+                            <label className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-900 cursor-pointer">
+                              <Upload className="w-3.5 h-3.5" />
+                              Upload Image
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleUploadBeatImage(beat.id, e.target.files?.[0])}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
+
+                          {/* Studio B-Roll Quick Presets */}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <span className="text-xs text-zinc-500 mr-1">Studio B-Roll:</span>
+                            {STUDIO_BROLL_PRESETS.map((preset) => (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateBeat(beat.id, {
+                                    imageUrl: preset.url,
+                                    visualType: 'ai',
+                                  })
+                                }
+                                className={`rounded-md border px-2 py-1 text-xs transition-colors cursor-pointer ${
+                                  beat.imageUrl === preset.url
+                                    ? 'border-indigo-500 bg-indigo-500/15 text-indigo-300'
+                                    : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {imageNotices[beat.id] && (
+                            <p className="text-xs text-zinc-400">{imageNotices[beat.id]}</p>
+                          )}
                         </div>
                         <div className="sm:col-span-3 aspect-9/16 max-w-24 rounded-lg border border-zinc-800 bg-zinc-950 overflow-hidden flex items-center justify-center mx-auto sm:ml-auto">
                           {beat.imageUrl ? (
@@ -1068,6 +1159,9 @@ export default function App() {
             useBrowserSpeech={useBrowserSpeech}
             onUpdateCaptionStyle={(captionStyle) =>
               setProject((prev) => ({ ...prev, captionStyle }))
+            }
+            onUpdateMix={(patch) =>
+              setProject((prev) => ({ ...prev, ...patch }))
             }
             onVideoExported={(videoUrl, thumbUrl) => {
               setExportedVideoUrl(videoUrl);

@@ -59,6 +59,8 @@ export interface StudioProject {
   recommendation: AudioRecommendation;
   captionStyle: CaptionStyle;
   autoDuck: boolean;
+  musicVolume?: number;
+  duckLevel?: number;
   metadata: PublishMetadata;
 }
 

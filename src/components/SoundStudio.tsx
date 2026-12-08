@@ -21,7 +21,7 @@ import {
   generateGeminiVoiceover,
   generateHuggingFaceVoiceover,
   recommendAudioDirection,
-  transcribeAudioBlob,
+  transcribeAudioDetailed,
 } from '../services/ttsService';
 import { audioEngine } from '../engine/audioEngine';
 
@@ -216,16 +216,20 @@ export function SoundStudio({
       setVoStatus('Add narration lines to your scenes first.');
       return;
     }
-    const hfToken = localStorage.getItem('dc_hf') || '';
-    if (!hfToken) {
-      setVoStatus('No Hugging Face token found in storage. Use Gemini AI Voice or Mic Recording.');
-      return;
-    }
 
     setGeneratingHfVo(true);
     setVoStatus('Requesting Hugging Face inference...');
     try {
-      const url = await generateHuggingFaceVoiceover(fullScript, hfToken, hfModel);
+      const healthRes = await fetch('/api/health').catch(() => null);
+      const health = healthRes && healthRes.ok ? ((await healthRes.json()) as { hfConfigured?: boolean }) : null;
+      const clientToken = localStorage.getItem('dc_hf') || '';
+
+      if (!health?.hfConfigured && !clientToken) {
+        setVoStatus('Add HF_TOKEN in Settings > Secrets to use Hugging Face TTS, or use Gemini AI Voice.');
+        return;
+      }
+
+      const url = await generateHuggingFaceVoiceover(fullScript, clientToken, hfModel);
       if (url) {
         onVoiceoverChange(url, null);
         setVoStatus('Hugging Face voiceover ready.');
@@ -276,7 +280,15 @@ export function SoundStudio({
   }
 
   async function handleTranscribeVoiceover() {
-    const blob = lastRecordedBlobRef.current;
+    let blob = lastRecordedBlobRef.current;
+    if (!blob && voiceoverUrl) {
+      try {
+        blob = await fetch(voiceoverUrl).then((r) => r.blob());
+        lastRecordedBlobRef.current = blob;
+      } catch {
+        blob = null;
+      }
+    }
     if (!blob) {
       setVoStatus('Record a microphone take first to transcribe it.');
       return;
@@ -285,9 +297,9 @@ export function SoundStudio({
     setTranscribing(true);
     setVoStatus('Transcribing voiceover into scene captions...');
     try {
-      const transcript = await transcribeAudioBlob(blob);
+      const { transcript, error } = await transcribeAudioDetailed(blob);
       if (!transcript) {
-        setVoStatus('Transcription unavailable right now.');
+        setVoStatus(error || 'Transcription unavailable right now.');
         return;
       }
 
@@ -567,8 +579,118 @@ export function SoundStudio({
               }
               className="rounded border-zinc-700 bg-zinc-900 text-indigo-500 focus:ring-indigo-500"
             />
-            Auto-duck music (-12dB) under voice
+            Auto-duck music under voice
           </label>
+        </div>
+
+        {/* Music Mix & Ducking Controls */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3.5">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-zinc-300">Music Volume</span>
+              <span className="font-mono text-zinc-400">
+                {project.musicVolume ?? 75}%
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    musicVolume: Math.max(0, (prev.musicVolume ?? 75) - 5),
+                  }))
+                }
+                aria-label="Decrease music volume"
+                className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                -
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={project.musicVolume ?? 75}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    musicVolume: Number(e.target.value),
+                  }))
+                }
+                className="flex-1 accent-indigo-500 cursor-pointer"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    musicVolume: Math.min(100, (prev.musicVolume ?? 75) + 5),
+                  }))
+                }
+                aria-label="Increase music volume"
+                className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-zinc-300">
+                Duck Music Level {project.autoDuck ? '(During Voice)' : '(Disabled)'}
+              </span>
+              <span className="font-mono text-indigo-400">
+                {project.duckLevel ?? 25}%
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!project.autoDuck}
+                onClick={() =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    duckLevel: Math.max(0, (prev.duckLevel ?? 25) - 5),
+                  }))
+                }
+                aria-label="Reduce ducked music level"
+                className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer disabled:opacity-40"
+              >
+                -
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                disabled={!project.autoDuck}
+                value={project.duckLevel ?? 25}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    duckLevel: Number(e.target.value),
+                  }))
+                }
+                className="flex-1 accent-indigo-500 cursor-pointer disabled:opacity-40"
+              />
+              <button
+                type="button"
+                disabled={!project.autoDuck}
+                onClick={() =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    duckLevel: Math.min(100, (prev.duckLevel ?? 25) + 5),
+                  }))
+                }
+                aria-label="Increase ducked music level"
+                className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -646,7 +768,7 @@ export function SoundStudio({
             <button
               type="button"
               onClick={() => void handleTranscribeVoiceover()}
-              disabled={transcribing || !lastRecordedBlobRef.current}
+              disabled={transcribing || (!lastRecordedBlobRef.current && !voiceoverUrl)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
             >
               {transcribing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-400" />}

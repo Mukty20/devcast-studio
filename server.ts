@@ -6,7 +6,7 @@ import path from "node:path";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import { createServer as createViteServer } from "vite";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -120,7 +120,11 @@ async function startServer() {
   app.use(express.json({ limit: "15mb" }));
 
   app.get("/api/health", (_req: Request, res: Response) => {
-    res.json({ ok: true, geminiConfigured: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      hfConfigured: Boolean(process.env.HF_TOKEN),
+    });
   });
 
   app.post("/api/ai/generate", async (req: Request, res: Response) => {
@@ -328,14 +332,15 @@ ${scriptText.slice(0, 3000)}
       }
 
       const audioBase64 = typeof req.body?.audioBase64 === "string" ? req.body.audioBase64 : "";
-      const mimeType = typeof req.body?.mimeType === "string" ? req.body.mimeType : "audio/webm";
+      const rawMime = typeof req.body?.mimeType === "string" ? req.body.mimeType : "audio/webm";
+      const mimeType = rawMime.split(";")[0].trim() || "audio/webm";
 
       if (!audioBase64) {
         res.status(400).json({ error: "Audio payload is required." });
         return;
       }
 
-      const response = await ai.models.generateContent({
+      const response = await ttsAi.models.generateContent({
         model: "gemini-3.5-transcribe",
         contents: {
           parts: [
@@ -356,6 +361,242 @@ ${scriptText.slice(0, 3000)}
     } catch (err) {
       const { status, message } = getApiErrorStatus(err);
       res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/ai/hf-tts", async (req: Request, res: Response) => {
+    try {
+      const hfToken = process.env.HF_TOKEN?.trim();
+      if (!hfToken) {
+        res.status(503).json({
+          error: "HF_TOKEN is not configured. Add HF_TOKEN in Settings > Secrets to enable Hugging Face TTS.",
+        });
+        return;
+      }
+
+      const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+      const requestedModel = typeof req.body?.modelId === "string" ? req.body.modelId.trim() : "facebook/mms-tts-eng";
+      const allowedModels = new Set([
+        "facebook/mms-tts-eng",
+        "espnet/kan-bayashi_ljspeech_vits",
+        "microsoft/speecht5_tts",
+      ]);
+      const modelId = allowedModels.has(requestedModel) ? requestedModel : "facebook/mms-tts-eng";
+
+      if (!text) {
+        res.status(400).json({ error: "Script text is required for speech synthesis." });
+        return;
+      }
+
+      const upstream = await fetch(`https://router.huggingface.co/hf-inference/models/${modelId}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${hfToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ inputs: text.slice(0, 2000) }),
+      });
+
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: "Hugging Face model is warming up or returned an error." });
+        return;
+      }
+
+      const arrBuf = await upstream.arrayBuffer();
+      if (arrBuf.byteLength <= 500) {
+        res.status(502).json({ error: "Empty audio returned by Hugging Face." });
+        return;
+      }
+
+      const mimeType = upstream.headers.get("content-type") || "audio/flac";
+      const audioBase64 = Buffer.from(arrBuf).toString("base64");
+      res.json({ audioBase64, mimeType });
+    } catch {
+      res.status(500).json({ error: "Failed to contact Hugging Face inference." });
+    }
+  });
+
+  function sanitizeAndEncodeSvg(rawText: string): string | null {
+    const stripped = rawText
+      .replace(/```(?:svg|xml)?/gi, "")
+      .replace(/```/g, "")
+      .trim();
+    const match = stripped.match(/<svg[\s\S]*?<\/svg>/i);
+    if (!match) return null;
+
+    let svg = match[0]
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
+      .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
+      .replace(/<object[\s\S]*?<\/object>/gi, "")
+      .replace(/<embed[\s\S]*?>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/javascript:/gi, "")
+      .replace(/(?:xlink:)?href\s*=\s*(?:"https?:\/\/[^"]*"|'https?:\/\/[^']*')/gi, "");
+
+    svg = svg.replace(/<svg\b([^>]*)>/i, (_full, attrs: string) => {
+      let nextAttrs = attrs;
+      if (!/xmlns\s*=/i.test(nextAttrs)) {
+        nextAttrs += ' xmlns="http://www.w3.org/2000/svg"';
+      }
+      if (!/viewBox\s*=/i.test(nextAttrs)) {
+        nextAttrs += ' viewBox="0 0 540 960"';
+      }
+      if (!/\bwidth\s*=/i.test(nextAttrs)) {
+        nextAttrs += ' width="540"';
+      }
+      if (!/\bheight\s*=/i.test(nextAttrs)) {
+        nextAttrs += ' height="960"';
+      }
+      return `<svg${nextAttrs}>`;
+    });
+
+    if (svg.length < 100) return null;
+    return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
+  }
+
+  async function generateGeminiSvgVisual(prompt: string): Promise<string | null> {
+    if (!process.env.GEMINI_API_KEY) return null;
+    const response = await ai.models.generateContent({
+      model: "gemini-3.1-flash-lite",
+      contents: `Design a rich, atmospheric dark-mode 9:16 vertical tech illustration as a standalone SVG for this video scene prompt:
+"${prompt.slice(0, 600)}"
+
+Requirements:
+- Return ONLY raw valid <svg>...</svg> markup (no markdown fences, no commentary).
+- Root tag MUST have: xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 960" width="540" height="960".
+- Use deep studio dark background (#09090b / #0f172a), layered linear/radial gradients, subtle glowing neon accents (indigo #6366f1, emerald #10b981, cyan #38bdf8, amber #f59e0b), crisp geometric architecture/monitors/racks/circuits/diagrams matching the prompt, and atmospheric light rays.
+- Keep key focal artwork between y=100 and y=680 so bottom captions stay legible.
+- No <script>, no <foreignObject>, no external image URLs.`,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      },
+    });
+    return sanitizeAndEncodeSvg(response.text ?? "");
+  }
+
+  app.post("/api/ai/image", async (req: Request, res: Response) => {
+    try {
+      const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim() : "";
+      if (!prompt) {
+        res.status(400).json({ error: "Image prompt is required." });
+        return;
+      }
+
+      const rawToken = process.env.HF_TOKEN ?? "";
+      const hfToken = rawToken.replace(/^["']|["']$/g, "").trim();
+      const errors: string[] = [];
+      let hfCreditsExhausted = false;
+
+      if (hfToken) {
+        const cleanPrompt = `${prompt.slice(0, 550)}, vertical 9:16 composition, high detail`;
+        const candidates = [
+          {
+            name: "fal-ai/flux/schnell",
+            url: "https://router.huggingface.co/fal-ai/fal-ai/flux/schnell",
+            body: { prompt: cleanPrompt, image_size: "portrait_16_9" },
+          },
+          {
+            name: "hf-inference/sd3",
+            url: "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-3-medium-diffusers",
+            body: { inputs: cleanPrompt },
+          },
+        ];
+
+        for (const candidate of candidates) {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 12000);
+          try {
+            const upstream = await fetch(candidate.url, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${hfToken}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(candidate.body),
+              signal: controller.signal,
+            });
+
+            const contentType = upstream.headers.get("content-type") || "";
+            if (!upstream.ok) {
+              const errText = (await upstream.text()).slice(0, 160);
+              if (upstream.status === 402) hfCreditsExhausted = true;
+              errors.push(`${candidate.name} (${upstream.status}): ${errText}`);
+              continue;
+            }
+
+            if (contentType.includes("application/json")) {
+              const json = (await upstream.json()) as {
+                images?: Array<{ url?: string }>;
+                image?: string;
+              };
+              const hostedUrl = json.images?.[0]?.url || json.image;
+              if (hostedUrl) {
+                if (hostedUrl.startsWith("data:")) {
+                  res.json({ imageUrl: hostedUrl, source: "hf-flux", provider: candidate.name });
+                  return;
+                }
+                const imgRes = await fetch(hostedUrl);
+                if (imgRes.ok) {
+                  const imgBuf = await imgRes.arrayBuffer();
+                  const imgMime = imgRes.headers.get("content-type") || "image/jpeg";
+                  res.json({
+                    imageUrl: `data:${imgMime};base64,${Buffer.from(imgBuf).toString("base64")}`,
+                    source: "hf-flux",
+                    provider: candidate.name,
+                  });
+                  return;
+                }
+              }
+              errors.push(`${candidate.name}: empty json image`);
+              continue;
+            }
+
+            const arrBuf = await upstream.arrayBuffer();
+            if (arrBuf.byteLength > 500) {
+              const mimeType = contentType.startsWith("image/") ? contentType.split(";")[0] : "image/jpeg";
+              res.json({
+                imageUrl: `data:${mimeType};base64,${Buffer.from(arrBuf).toString("base64")}`,
+                source: "hf-flux",
+                provider: candidate.name,
+              });
+              return;
+            }
+            errors.push(`${candidate.name}: small body (${arrBuf.byteLength})`);
+          } catch (err) {
+            errors.push(`${candidate.name}: ${err instanceof Error ? err.message : "network error"}`);
+          } finally {
+            clearTimeout(timeoutId);
+          }
+        }
+      }
+
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          const svgDataUrl = await generateGeminiSvgVisual(prompt);
+          if (svgDataUrl) {
+            const notice = hfCreditsExhausted
+              ? "Generated AI vector scene via Gemini (Hugging Face Inference credits are exhausted)."
+              : !hfToken
+                ? "Generated AI vector scene via Gemini."
+                : "Generated AI vector scene via Gemini (Hugging Face image endpoint unavailable).";
+            res.json({
+              imageUrl: svgDataUrl,
+              source: "gemini-svg",
+              notice,
+            });
+            return;
+          }
+        } catch (err) {
+          errors.push(`gemini-svg: ${err instanceof Error ? err.message : "generation failed"}`);
+        }
+      }
+
+      res.status(502).json({
+        error: errors.join(" | ") || "Image generation unavailable. Configure GEMINI_API_KEY or HF_TOKEN in Settings > Secrets.",
+      });
+    } catch {
+      res.status(500).json({ error: "Image generation request failed." });
     }
   });
 

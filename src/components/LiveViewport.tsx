@@ -18,6 +18,7 @@ interface LiveViewportProps {
   voiceoverUrl: string | null;
   useBrowserSpeech: boolean;
   onUpdateCaptionStyle: (style: CaptionStyle) => void;
+  onUpdateMix: (patch: { musicVolume?: number; duckLevel?: number; autoDuck?: boolean }) => void;
   onVideoExported: (blobUrl: string, thumbnailUrl: string) => void;
 }
 
@@ -29,6 +30,7 @@ export function LiveViewport({
   voiceoverUrl,
   useBrowserSpeech,
   onUpdateCaptionStyle,
+  onUpdateMix,
   onVideoExported,
 }: LiveViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -56,8 +58,10 @@ export function LiveViewport({
     for (const beat of project.beats) {
       if (beat.visualType === 'ai' && beat.imageUrl && !imageCacheRef.current.has(beat.imageUrl)) {
         const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.referrerPolicy = 'no-referrer';
+        if (!beat.imageUrl.startsWith('data:')) {
+          img.crossOrigin = 'anonymous';
+          img.referrerPolicy = 'no-referrer';
+        }
         img.onload = () => setImageReadyTick((n) => n + 1);
         img.onerror = () => setImageReadyTick((n) => n + 1);
         img.src = beat.imageUrl;
@@ -138,12 +142,25 @@ export function LiveViewport({
     };
   }, [stopAllAudio]);
 
+  const musicVol = project.musicVolume ?? 75;
+  const duckLvl = project.duckLevel ?? 25;
+  const effectiveBgGain = Boolean(voiceoverUrl) && project.autoDuck ? duckLvl / 100 : musicVol / 100;
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    if (project.selectedTrack && bgMusicRef.current) {
+      audioEngine.setMediaElementGain(bgMusicRef.current, effectiveBgGain);
+    } else {
+      audioEngine.setSynthGain(effectiveBgGain);
+    }
+  }, [effectiveBgGain, isPlaying, project.selectedTrack]);
+
   async function startPlayback(startAtTime: number, exportMode: boolean) {
     if (project.beats.length === 0) return;
     await audioEngine.resume();
 
     const hasVoiceTrack = Boolean(voiceoverUrl);
-    const bgGain = hasVoiceTrack && project.autoDuck ? 0.22 : 0.75;
+    const bgGain = hasVoiceTrack && project.autoDuck ? duckLvl / 100 : musicVol / 100;
 
     if (project.selectedTrack && bgMusicRef.current) {
       const bgEl = bgMusicRef.current;
@@ -152,10 +169,10 @@ export function LiveViewport({
       bgEl.currentTime = startAtTime % 28;
       audioEngine.connectMediaElement(bgEl, bgGain);
       bgEl.play().catch(() => {
-        audioEngine.startSynthLoop(project.musicVibe, hasVoiceTrack && project.autoDuck);
+        audioEngine.startSynthLoop(project.musicVibe, bgGain);
       });
     } else {
-      audioEngine.startSynthLoop(project.musicVibe, hasVoiceTrack && project.autoDuck);
+      audioEngine.startSynthLoop(project.musicVibe, bgGain);
     }
 
     if (voiceoverUrl && voAudioRef.current) {
@@ -344,19 +361,71 @@ export function LiveViewport({
         />
       </div>
 
-      {/* Active Track Indicator */}
-      <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950 px-3 py-2 text-xs">
-        <div className="flex items-center gap-2 min-w-0">
-          <Music2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-          <span className="text-zinc-300 truncate">
-            {project.selectedTrack
-              ? `${project.selectedTrack.title} · ${project.selectedTrack.artist}`
-              : `Procedural Synth · ${project.musicVibe.toUpperCase()}`}
+      {/* Active Track Indicator & Live Duck Control */}
+      <div className="rounded-lg border border-zinc-800/80 bg-zinc-950 p-3 space-y-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Music2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <span className="text-zinc-300 truncate">
+              {project.selectedTrack
+                ? `${project.selectedTrack.title} · ${project.selectedTrack.artist}`
+                : `Procedural Synth · ${project.musicVibe.toUpperCase()}`}
+            </span>
+          </div>
+          <span className="font-mono text-zinc-500 shrink-0">
+            {voiceoverUrl ? (project.autoDuck ? `Duck ${duckLvl}%` : `Vol ${musicVol}%`) : `Vol ${musicVol}%`}
           </span>
         </div>
-        <span className="font-mono text-zinc-500 shrink-0">
-          {voiceoverUrl ? (project.autoDuck ? 'Duck -12dB' : 'VO Active') : 'No VO'}
-        </span>
+
+        <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/70">
+          <span className="text-zinc-400 whitespace-nowrap shrink-0">
+            {voiceoverUrl && project.autoDuck ? 'Duck Vol' : 'Music Vol'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (voiceoverUrl && project.autoDuck) {
+                onUpdateMix({ duckLevel: Math.max(0, duckLvl - 5) });
+              } else {
+                onUpdateMix({ musicVolume: Math.max(0, musicVol - 5) });
+              }
+            }}
+            aria-label="Reduce music level"
+            className="w-6 h-6 rounded border border-zinc-800 bg-zinc-900 font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer shrink-0"
+          >
+            -
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={voiceoverUrl && project.autoDuck ? duckLvl : musicVol}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              if (voiceoverUrl && project.autoDuck) {
+                onUpdateMix({ duckLevel: val });
+              } else {
+                onUpdateMix({ musicVolume: val });
+              }
+            }}
+            className="flex-1 accent-indigo-500 cursor-pointer"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              if (voiceoverUrl && project.autoDuck) {
+                onUpdateMix({ duckLevel: Math.min(100, duckLvl + 5) });
+              } else {
+                onUpdateMix({ musicVolume: Math.min(100, musicVol + 5) });
+              }
+            }}
+            aria-label="Increase music level"
+            className="w-6 h-6 rounded border border-zinc-800 bg-zinc-900 font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer shrink-0"
+          >
+            +
+          </button>
+        </div>
       </div>
 
       {/* Clickable Scene Timeline Pills */}
