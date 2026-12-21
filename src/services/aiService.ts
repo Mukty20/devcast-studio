@@ -1,11 +1,15 @@
 import type {
+  AudioRecommendation,
   Beat,
+  CaptionOption,
   ContentAngle,
+  GeminiVoiceName,
   HookOption,
   ImageEngine,
   ImageStyle,
   MusicVibe,
   PublishMetadata,
+  ScenePalette,
   SfxType,
   StudioProject,
   VisualType,
@@ -252,7 +256,14 @@ interface RawAiBeat {
   duration?: number;
   narration?: string;
   visualType?: string;
+  visualReason?: string;
+  imageStyle?: string;
   prompt?: string;
+  palette?: {
+    moodName?: string;
+    colors?: string[];
+    headline?: string;
+  };
   codeSnippet?: string;
   sfx?: string;
 }
@@ -261,16 +272,66 @@ interface RawAiPayload {
   hooks?: Array<{ tag?: string; text?: string }>;
   beats?: RawAiBeat[];
   musicVibe?: string;
+  audioRecommendation?: Partial<AudioRecommendation>;
   metadata?: {
     title?: string;
+    titleOptions?: string[];
     caption?: string;
+    captionOptions?: Array<{ label?: string; text?: string }>;
+    pinnedComment?: string;
     tags?: string;
   };
 }
 
+const VALID_STYLES = new Set<ImageStyle>([
+  'freeform',
+  'photorealistic',
+  'cinematic',
+  'anime',
+  '3d',
+  'illustration',
+  'watercolor',
+  'minimal',
+  'oil-painting',
+  'comic',
+  'pixel',
+  'cyberpunk',
+]);
+
+const VALID_VOICES = new Set<GeminiVoiceName>(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+
 function normalizeVisualType(val: string | undefined, idx: number): VisualType {
-  if (val === 'ai' || val === 'code') return val;
-  return idx % 2 === 0 ? 'ai' : 'code';
+  if (val === 'ai' || val === 'palette' || val === 'code') return val;
+  return idx % 2 === 0 ? 'ai' : 'palette';
+}
+
+function normalizeImageStyle(val: string | undefined): ImageStyle {
+  if (val && VALID_STYLES.has(val as ImageStyle)) {
+    return val as ImageStyle;
+  }
+  return 'freeform';
+}
+
+function normalizePalette(
+  raw: RawAiBeat['palette'],
+  fallbackHeadline: string,
+  idx: number,
+): ScenePalette {
+  const defaultPalettes: ScenePalette[] = [
+    { moodName: 'Warm Editorial', colors: ['#1c1917', '#44403c', '#f59e0b', '#fef3c7'], headline: fallbackHeadline },
+    { moodName: 'Coastal Daylight', colors: ['#f8fafc', '#cbd5e1', '#0284c7', '#f97316'], headline: fallbackHeadline },
+    { moodName: 'Studio Forest', colors: ['#0f172a', '#1e293b', '#10b981', '#e2e8f0'], headline: fallbackHeadline },
+    { moodName: 'Soft Terracotta', colors: ['#fef2f2', '#fed7aa', '#c2410c', '#292524'], headline: fallbackHeadline },
+  ];
+  const fallback = defaultPalettes[idx % defaultPalettes.length];
+  const colors = Array.isArray(raw?.colors)
+    ? raw.colors.filter((c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.trim())).map((c) => c.trim()).slice(0, 4)
+    : [];
+  return {
+    moodName: raw?.moodName?.trim() || fallback.moodName,
+    colors: colors.length >= 3 ? colors : fallback.colors,
+    headline: raw?.headline?.trim() || fallbackHeadline.slice(0, 48),
+  };
 }
 
 function normalizeSfx(val: string | undefined, idx: number): SfxType {
@@ -278,8 +339,8 @@ function normalizeSfx(val: string | undefined, idx: number): SfxType {
     return val;
   }
   if (idx === 0) return 'subdrop';
-  if (idx % 2 === 1) return 'keystroke';
-  return 'whoosh';
+  if (idx % 2 === 1) return 'whoosh';
+  return 'keystroke';
 }
 
 function normalizeVibe(val: string | undefined, angle: ContentAngle): MusicVibe {
@@ -287,6 +348,53 @@ function normalizeVibe(val: string | undefined, angle: ContentAngle): MusicVibe 
   if (angle === 'review') return 'phonk';
   if (angle === 'build') return 'lofi';
   return 'synthwave';
+}
+
+function normalizeRecommendation(
+  raw: Partial<AudioRecommendation> | undefined,
+  angle: ContentAngle,
+): AudioRecommendation | undefined {
+  if (!raw?.recommendedSearch || !raw?.vibeReason) return undefined;
+  const voice = raw.recommendedVoice && VALID_VOICES.has(raw.recommendedVoice)
+    ? raw.recommendedVoice
+    : 'Kore';
+  return {
+    recommendedSearch: raw.recommendedSearch.trim(),
+    vibeReason: raw.vibeReason.trim(),
+    recommendedVoice: voice,
+    voicePersona: raw.voicePersona?.trim() || 'Clear, engaging creator narration',
+    voiceRate: Math.max(0.85, Math.min(1.25, Number(raw.voiceRate) || 1.03)),
+    recommendedMusicVibe: normalizeVibe(raw.recommendedMusicVibe, angle),
+    suggestedDuckLevel: Math.max(10, Math.min(45, Math.round(Number(raw.suggestedDuckLevel) || 22))),
+    sfxTip: raw.sfxTip?.trim() || 'Open with a subtle sub-drop on Scene 1 and light whooshes on visual cuts.',
+  };
+}
+
+function normalizeMetadata(raw: RawAiPayload['metadata']): PublishMetadata {
+  const titleOptions = Array.isArray(raw?.titleOptions)
+    ? raw.titleOptions.map((t) => t.trim()).filter(Boolean).slice(0, 3)
+    : [];
+  const captionOptions: CaptionOption[] = Array.isArray(raw?.captionOptions)
+    ? raw.captionOptions
+        .filter((c) => typeof c?.text === 'string' && c.text.trim().length > 0)
+        .map((c, idx) => ({
+          label: c.label?.trim() || ['Short & Punchy', 'Story / Value', 'Comment Trigger'][idx] || 'Option',
+          text: c.text!.trim(),
+        }))
+        .slice(0, 3)
+    : [];
+
+  return {
+    title: raw?.title?.trim() || titleOptions[0] || 'How this idea actually works',
+    titleOptions,
+    caption:
+      raw?.caption?.trim() ||
+      captionOptions[0]?.text ||
+      'Breaking down the exact mechanism, tradeoffs, and takeaway behind this topic.\n\nWhat would you try first?',
+    captionOptions,
+    pinnedComment: raw?.pinnedComment?.trim() || 'What part of this surprised you the most? Drop your take below.',
+    tags: raw?.tags?.trim() || '#storytelling #explainer #learnontiktok #creators #shorts',
+  };
 }
 
 function normalizeAiPayload(
@@ -308,17 +416,29 @@ function normalizeAiPayload(
     ? parsed.beats.slice(0, 6).map((b, idx) => {
         const prompt =
           b.prompt?.trim() ||
-          'Dark minimalist software engineering desk with glowing terminal monitor, volumetric moody lighting, vertical 9:16';
+          'Editorial vertical 9:16 visual capturing the core subject with natural lighting and crisp composition';
         const visualType = normalizeVisualType(b.visualType, idx);
+        const narration = b.narration?.trim() || 'Watch closely how this unfolds.';
+        const fallbackHeadline = narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 6).join(' ') || 'Key Takeaway';
         return {
           id: `beat-${Date.now()}-${idx}`,
-          duration: Math.max(3, Math.min(10, Number(b.duration) || 4)),
-          narration: b.narration?.trim() || 'Watch how clean this architecture becomes.',
+          duration: Math.max(3, Math.min(12, Number(b.duration) || 5)),
+          narration,
           visualType,
+          visualReason:
+            b.visualReason?.trim() ||
+            (visualType === 'code'
+              ? 'Code card highlights the exact implementation cleanly.'
+              : visualType === 'palette'
+                ? 'Editorial palette card creates visual contrast and spotlights the core idea.'
+                : 'Generated scene image anchors attention on the subject.'),
+          imageStyle: normalizeImageStyle(b.imageStyle),
           prompt,
+          palette: normalizePalette(b.palette, fallbackHeadline, idx),
           codeSnippet:
-            b.codeSnippet?.trim() ||
-            `export async function runStep() {\n  const ok = await processStream();\n  return { ok, latencyMs: 12 };\n}`,
+            visualType === 'code'
+              ? b.codeSnippet?.trim() || `// Core logic\nexport function run() {\n  return true;\n}`
+              : b.codeSnippet?.trim() || '',
           sfx: normalizeSfx(b.sfx, idx),
           imageUrl:
             visualType === 'ai'
@@ -328,20 +448,35 @@ function normalizeAiPayload(
       })
     : [];
 
-  const metadata: PublishMetadata = {
-    title: parsed.metadata?.title?.trim() || 'How modern dev pipelines ship faster',
-    caption:
-      parsed.metadata?.caption?.trim() ||
-      'Breaking down the exact code and workflow shift that cut build friction in half.',
-    tags: parsed.metadata?.tags?.trim() || '#coding #webdev #softwareengineer #buildinpublic #tech',
-  };
+  const metadata = normalizeMetadata(parsed.metadata);
+  const recommendation = normalizeRecommendation(parsed.audioRecommendation, angle);
 
   return {
     hooks,
     beats,
     musicVibe: normalizeVibe(parsed.musicVibe, angle),
+    recommendation,
     metadata,
   };
+}
+
+export async function generatePublishMetadata(
+  rawInput: string,
+  scriptText: string,
+  angle: ContentAngle,
+): Promise<PublishMetadata | null> {
+  try {
+    const res = await fetch('/api/ai/metadata', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rawInput, scriptText, angle }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as RawAiPayload['metadata'];
+    return normalizeMetadata(data);
+  } catch {
+    return null;
+  }
 }
 
 function extractSubject(rawInput: string): string {

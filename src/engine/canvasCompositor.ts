@@ -228,6 +228,169 @@ function drawCodeCardVisual(
   ctx.restore();
 }
 
+function getRelativeLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return 0.1;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+      if (lines.length === maxLines - 1) break;
+    }
+  }
+  if (current && lines.length < maxLines) lines.push(current);
+  return lines;
+}
+
+function drawPaletteCardVisual(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: Beat,
+  progress: number,
+): void {
+  const rawColors = beat.palette?.colors?.filter((c) => /^#[0-9a-fA-F]{6}$/.test(c)) ?? [];
+  const colors = rawColors.length >= 3 ? rawColors : ['#0f172a', '#1e293b', '#6366f1', '#10b981'];
+  const c0 = colors[0];
+  const c1 = colors[1] ?? c0;
+  const c2 = colors[2] ?? '#6366f1';
+  const c3 = colors[3] ?? c2;
+
+  const isLight = getRelativeLuminance(c0) > 0.52;
+  const fgPrimary = isLight ? '#0f172a' : '#f8fafc';
+  const fgSecondary = isLight ? 'rgba(15, 23, 42, 0.72)' : 'rgba(248, 250, 252, 0.72)';
+  const cardFill = isLight ? 'rgba(255, 255, 255, 0.62)' : 'rgba(9, 9, 11, 0.42)';
+  const cardBorder = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.16)';
+
+  // Atmospheric gradient backdrop using the scene palette
+  const bg = ctx.createLinearGradient(0, 0, width, height);
+  bg.addColorStop(0, c0);
+  bg.addColorStop(0.55, c1);
+  bg.addColorStop(1, c0);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Slowly drifting ambient orbs for life
+  const driftX = Math.sin(progress * Math.PI * 2) * 28;
+  const driftY = Math.cos(progress * Math.PI * 2) * 18;
+
+  const orb1 = ctx.createRadialGradient(
+    width * 0.28 + driftX,
+    height * 0.3 + driftY,
+    20,
+    width * 0.28 + driftX,
+    height * 0.3 + driftY,
+    260,
+  );
+  orb1.addColorStop(0, `${c2}aa`);
+  orb1.addColorStop(1, `${c2}00`);
+  ctx.fillStyle = orb1;
+  ctx.fillRect(0, 0, width, height);
+
+  const orb2 = ctx.createRadialGradient(
+    width * 0.75 - driftX,
+    height * 0.58 - driftY,
+    20,
+    width * 0.75 - driftX,
+    height * 0.58 - driftY,
+    260,
+  );
+  orb2.addColorStop(0, `${c3}99`);
+  orb2.addColorStop(1, `${c3}00`);
+  ctx.fillStyle = orb2;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle architectural frame grid
+  drawSubtleGrid(ctx, width, height, isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(255, 255, 255, 0.05)');
+
+  // Editorial Palette Card
+  const cardX = 36;
+  const cardY = 148;
+  const cardW = width - 72;
+  const cardH = 472;
+
+  ctx.save();
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 24);
+  ctx.fillStyle = cardFill;
+  ctx.fill();
+  ctx.strokeStyle = cardBorder;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Mood label
+  const moodLabel = (beat.palette?.moodName || 'SCENE PALETTE').toUpperCase();
+  ctx.fillStyle = fgSecondary;
+  ctx.font = '600 13px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(moodLabel, cardX + 28, cardY + 28);
+
+  // Swatch bar strip
+  const displaySwatches = colors.slice(0, 4);
+  const swatchGap = 12;
+  const swatchW = (cardW - 56 - swatchGap * (displaySwatches.length - 1)) / displaySwatches.length;
+  const swatchY = cardY + 66;
+  const swatchH = 92;
+
+  displaySwatches.forEach((hex, idx) => {
+    const sx = cardX + 28 + idx * (swatchW + swatchGap);
+    drawRoundedRect(ctx, sx, swatchY, swatchW, swatchH, 14);
+    ctx.fillStyle = hex;
+    ctx.fill();
+    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = fgSecondary;
+    ctx.font = '500 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(hex.toUpperCase(), sx + swatchW / 2, swatchY + swatchH + 8);
+  });
+
+  // Accent divider
+  ctx.fillStyle = c2;
+  ctx.fillRect(cardX + 28, cardY + 210, 56, 4);
+
+  // Focal editorial headline
+  const headline = (beat.palette?.headline || beat.narration || 'Key Insight').trim();
+  ctx.fillStyle = fgPrimary;
+  ctx.font = '800 34px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const headlineLines = wrapLines(ctx, headline, cardW - 56, 4);
+  headlineLines.forEach((line, idx) => {
+    ctx.fillText(line, cardX + 28, cardY + 236 + idx * 44);
+  });
+
+  ctx.restore();
+
+  // Soft bottom readability vignette for subtitles
+  const bottomGrad = ctx.createLinearGradient(0, height * 0.62, 0, height);
+  bottomGrad.addColorStop(0, 'rgba(9, 9, 11, 0)');
+  bottomGrad.addColorStop(1, isLight ? 'rgba(9, 9, 11, 0.42)' : 'rgba(9, 9, 11, 0.72)');
+  ctx.fillStyle = bottomGrad;
+  ctx.fillRect(0, height * 0.62, width, height * 0.38);
+}
+
 function getCaptionChunk(narration: string, progress: number): string {
   const words = narration.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return '';
@@ -272,6 +435,8 @@ export function renderFrameToCanvas(
 
   if (beat.visualType === 'code') {
     drawCodeCardVisual(ctx, width, height, beat.codeSnippet);
+  } else if (beat.visualType === 'palette') {
+    drawPaletteCardVisual(ctx, width, height, beat, progress);
   } else {
     const cachedImg = beat.imageUrl ? imageCache.get(beat.imageUrl) : undefined;
     if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {

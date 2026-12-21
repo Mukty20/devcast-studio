@@ -73,7 +73,9 @@ export function SoundStudio({
   const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
 
   const [recommending, setRecommending] = useState(false);
-  const [geminiVoice, setGeminiVoice] = useState('Kore');
+  const [geminiVoice, setGeminiVoice] = useState<string>(
+    project.recommendation.recommendedVoice || 'Kore',
+  );
   const [hfModel, setHfModel] = useState(HF_MODELS[0].id);
   const [generatingGeminiVo, setGeneratingGeminiVo] = useState(false);
   const [generatingHfVo, setGeneratingHfVo] = useState(false);
@@ -174,6 +176,9 @@ export function SoundStudio({
       const fullScript = project.beats.map((b) => b.narration).join(' ');
       const groqKey = localStorage.getItem('dc_groq') || '';
       const rec = await recommendAudioDirection(fullScript, project.angle, '', groqKey);
+      if (rec.recommendedVoice) {
+        setGeminiVoice(rec.recommendedVoice);
+      }
       onUpdateProject((prev) => ({
         ...prev,
         recommendation: rec,
@@ -181,6 +186,20 @@ export function SoundStudio({
     } finally {
       setRecommending(false);
     }
+  }
+
+  function handleApplyFullAudioPlan() {
+    const rec = project.recommendation;
+    if (rec.recommendedVoice) {
+      setGeminiVoice(rec.recommendedVoice);
+    }
+    onUpdateProject((prev) => ({
+      ...prev,
+      musicVibe: rec.recommendedMusicVibe ?? prev.musicVibe,
+      duckLevel: rec.suggestedDuckLevel ?? prev.duckLevel,
+      autoDuck: true,
+    }));
+    void runMusicSearch(rec.recommendedSearch);
   }
 
   async function handleGenerateGeminiVoice() {
@@ -349,12 +368,29 @@ export function SoundStudio({
             <p className="text-sm text-zinc-400 leading-relaxed">
               {project.recommendation.vibeReason}
             </p>
-            <p className="text-xs text-zinc-500">
-              Voice persona: {project.recommendation.voicePersona}
-            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400 pt-1">
+              <span>
+                Voice: <strong className="text-zinc-200">{project.recommendation.recommendedVoice || geminiVoice}</strong> ({project.recommendation.voicePersona})
+              </span>
+              {project.recommendation.recommendedMusicVibe && (
+                <span>
+                  Synth match: <strong className="text-zinc-200 uppercase font-mono">{project.recommendation.recommendedMusicVibe}</strong>
+                </span>
+              )}
+              {typeof project.recommendation.suggestedDuckLevel === 'number' && (
+                <span>
+                  Duck level: <strong className="text-indigo-300 font-mono">{project.recommendation.suggestedDuckLevel}%</strong>
+                </span>
+              )}
+            </div>
+            {project.recommendation.sfxTip && (
+              <p className="text-xs text-zinc-500">
+                SFX tip: {project.recommendation.sfxTip}
+              </p>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void handleRefreshRecommendation()}
@@ -366,11 +402,11 @@ export function SoundStudio({
             </button>
             <button
               type="button"
-              onClick={() => void runMusicSearch(project.recommendation.recommendedSearch)}
+              onClick={handleApplyFullAudioPlan}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Search className="w-3.5 h-3.5" />
-              Load Recommended Beat
+              Apply Full Sound Plan
             </button>
           </div>
         </div>

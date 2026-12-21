@@ -115,6 +115,38 @@ function getApiErrorStatus(err: unknown): { status: number; message: string } {
   return { status: 500, message: msg };
 }
 
+async function generateStructuredJson(
+  contents: string,
+  responseSchema: Record<string, unknown>,
+): Promise<unknown> {
+  const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+  let lastErr: unknown;
+  for (const model of models) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema,
+        },
+      });
+      return JSON.parse((response.text ?? "{}").trim());
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : "";
+      const transient =
+        msg.includes("503") ||
+        msg.includes("UNAVAILABLE") ||
+        msg.includes("overloaded") ||
+        msg.includes("high demand") ||
+        msg.includes("429");
+      if (!transient) break;
+    }
+  }
+  throw lastErr;
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "15mb" }));
@@ -140,87 +172,184 @@ async function startServer() {
       const angle = typeof req.body?.angle === "string" ? req.body.angle : "breakdown";
 
       if (!rawInput || rawInput.length < 3) {
-        res.status(400).json({ error: "Please enter a topic, commit note, or code snippet." });
+        res.status(400).json({ error: "Please enter a topic, story, commit note, or code snippet." });
         return;
       }
 
       const angleDescription =
         angle === "build"
-          ? "Builder Log ('How I built or fixed X without bloated tools')"
+          ? "Builder / Creator Log ('How I built, solved, or achieved X step by step')"
           : angle === "review"
-            ? "Hot Take / Review ('Stop using X before you watch this')"
-            : "Technical Breakdown ('How X actually works under the hood')";
+            ? "Sharp Take / Verdict ('The honest truth or surprising insight about X')"
+            : "Deep Breakdown ('How X actually works under the hood, made vivid and memorable')";
 
-      const prompt = `You are an elite short-form tech video director for TikTok, Instagram Reels, and YouTube Shorts.
-Transform the following developer input into a high-retention 18 to 28 second vertical video blueprint.
+      const prompt = `You are a world-class short-form video director, scriptwriter, art director, and audio supervisor for TikTok, Instagram Reels, and YouTube Shorts.
+First, understand the user's ACTUAL topic—it may be software engineering, AI, science, design, business, finance, history, storytelling, lifestyle, or anything else. Do NOT force code snippets into non-coding topics!
+
 Angle: ${angleDescription}
-Developer Input:
+User Topic / Input:
 """
 ${rawInput.slice(0, 6000)}
 """
 
-Requirements:
-- Generate 3 distinct hook options with short category tags (e.g. "Builder Proof", "Curiosity Gap", "Fast Breakdown") and punchy spoken first lines under 14 words.
-- Generate exactly 4 timed scenes ("beats") alternating visualType between "ai" and "code" (beat 1: "ai", beat 2: "code", beat 3: "ai", beat 4: "code" or "ai").
-- Keep each beat's narration crisp (12-22 words), natural to speak aloud, and set duration between 4 and 7 seconds.
-- For "ai" beats, write a vivid, varied vertical 9:16 image prompt tailored specifically to the subject (do NOT force every scene into dark cyberpunk or server rooms—match the best visual mood, palette, lighting, and artistic style for each beat, e.g. editorial photography, clean studio shot, isometric 3D, architectural illustration, bright lifestyle, cinematic still, etc.), and include a concise fallback codeSnippet anyway.
-- For "code" beats, write a clean, readable 5-9 line TypeScript/JavaScript/shell codeSnippet relevant to the input (max 42 chars per line so it fits a vertical 9:16 terminal card cleanly).
-- Choose sfx from: "none", "subdrop", "whoosh", "keystroke". Use "subdrop" on beat 1, and "whoosh" or "keystroke" on transitions.
-- Choose musicVibe from: "phonk", "synthwave", "lofi".
-- Provide SEO-friendly publish metadata (title, caption, tags).`;
+Deliver a deeply engaging, high-retention 26 to 38 second vertical video blueprint with:
 
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
+1. **hooks** (exactly 3 distinct options under 14 words each):
+   - Different psychological triggers (e.g. "Curiosity Gap", "Bold Proof", "Contrarian Hook", "Visual Story").
+   - Concrete, specific to the topic, zero generic fluff or clickbait clichés.
+
+2. **beats** (exactly 5 timed scenes forming a rich story arc):
+   - Beat 1 (Hook, 4-5s): Pattern interrupt + clear stake.
+   - Beat 2 (Tension / Context, 5-7s): Why most people get this wrong or why it matters right now.
+   - Beat 3 (Core Mechanism / Proof, 6-8s): Concrete depth—numbers, steps, vivid analogy, or real code if coding topic.
+   - Beat 4 (Aha / Payoff, 5-7s): Memorable twist, visual comparison, or practical takeaway.
+   - Beat 5 (Close / CTA, 4-5s): Sharp final line + subtle comment/save trigger.
+   - For each beat:
+     - **narration**: 16-26 natural, conversational, punchy spoken words with strong rhythm and real depth.
+     - **visualType**: Intelligently choose the BEST fit for that beat from:
+       - "ai": Best when a bespoke photorealistic, cinematic, illustrated, 3D, watercolor, or editorial image makes the moment unforgettable.
+       - "palette": Best when a clean editorial color-palette / kinetic headline card provides breathing room, highlights a key stat/quote, or contrasts nicely between images.
+       - "code": ONLY when the user's topic genuinely involves code, terminal commands, APIs, SQL, or formulas! Otherwise use "ai" or "palette".
+     - **visualReason**: One crisp sentence explaining why this visual type & look fit the beat.
+     - **imageStyle**: Choose the single best style from: "freeform", "photorealistic", "cinematic", "anime", "3d", "illustration", "watercolor", "minimal", "oil-painting", "comic", "pixel", "cyberpunk". Vary style purposefully across beats OR keep a cohesive art direction that matches the topic (NOT always dark neon!).
+     - **prompt**: Detailed vertical 9:16 scene description (subject, lighting, color mood, composition, lens/medium) tailored precisely to the beat's subject and chosen imageStyle. No text inside the image.
+     - **palette**: Cohesive 4-hex-color mood palette matching the topic & beat ({ moodName: 2-3 words, colors: ["#hex1", "#hex2", "#hex3", "#hex4"], headline: crisp 3-7 word focal takeaway }). Vary brightness honestly—warm sunlit, pastel, earthy, vibrant, editorial light, or moody dark as fits the topic!
+     - **codeSnippet**: If visualType is "code", write 5-9 clean readable lines (max 42 chars per line). Otherwise return "".
+     - **sfx**: Choose from "none", "subdrop", "whoosh", "keystroke".
+
+3. **musicVibe**: Best synth fallback from "phonk", "synthwave", "lofi".
+
+4. **audioRecommendation**: Deeply matched to the topic's emotion & pacing:
+   - **recommendedSearch**: Specific 2-4 word search query for real background tracks (e.g. "warm ambient piano storytelling", "upbeat modern electronic explainer", "drift phonk instrumental", "cinematic orchestral tension", "lofi chill beats").
+   - **vibeReason**: 1-2 sentences explaining why this tempo, instrumentation, and mood fit the script.
+   - **recommendedVoice**: Best Gemini studio voice from: "Kore" (crisp studio), "Puck" (upbeat creator), "Charon" (deep authoritative), "Fenrir" (bold reviewer), "Zephyr" (calm documentary explainer).
+   - **voicePersona**: Expressive delivery direction for TTS (e.g. "Warm, curious documentary narrator building quiet intrigue").
+   - **voiceRate**: Number between 0.92 and 1.15.
+   - **recommendedMusicVibe**: "phonk", "synthwave", or "lofi".
+   - **suggestedDuckLevel**: Number 14 to 32 (percentage volume for music while speaking).
+   - **sfxTip**: One practical sentence on where to place audio hits/pauses.
+
+5. **metadata**: Strong, scroll-stopping publishing copy:
+   - **title**: Best primary title (under 62 chars, curiosity + specificity, no ALL CAPS spam).
+   - **titleOptions**: Exactly 3 distinct high-CTR title angles (curiosity, outcome, bold verdict).
+   - **caption**: Best primary ready-to-post caption (2-4 crisp lines with line breaks, hook line, value takeaway, question CTA).
+   - **captionOptions**: Exactly 3 distinct caption styles with { label, text } (e.g. "Short & Punchy", "Story / Value", "Comment Trigger").
+   - **pinnedComment**: One conversation-starting pinned comment tailored to the topic.
+   - **tags**: 5-7 targeted, relevant hashtags.`;
+
+      const parsed = await generateStructuredJson(prompt, {
+        type: Type.OBJECT,
+        properties: {
+          hooks: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                tag: { type: Type.STRING },
+                text: { type: Type.STRING },
+              },
+              required: ["tag", "text"],
+            },
+          },
+          beats: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                duration: { type: Type.NUMBER },
+                narration: { type: Type.STRING },
+                visualType: { type: Type.STRING },
+                visualReason: { type: Type.STRING },
+                imageStyle: { type: Type.STRING },
+                prompt: { type: Type.STRING },
+                palette: {
+                  type: Type.OBJECT,
+                  properties: {
+                    moodName: { type: Type.STRING },
+                    colors: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    headline: { type: Type.STRING },
+                  },
+                  required: ["moodName", "colors", "headline"],
+                },
+                codeSnippet: { type: Type.STRING },
+                sfx: { type: Type.STRING },
+              },
+              required: [
+                "duration",
+                "narration",
+                "visualType",
+                "visualReason",
+                "imageStyle",
+                "prompt",
+                "palette",
+                "codeSnippet",
+                "sfx",
+              ],
+            },
+          },
+          musicVibe: { type: Type.STRING },
+          audioRecommendation: {
             type: Type.OBJECT,
             properties: {
-              hooks: {
+              recommendedSearch: { type: Type.STRING },
+              vibeReason: { type: Type.STRING },
+              recommendedVoice: { type: Type.STRING },
+              voicePersona: { type: Type.STRING },
+              voiceRate: { type: Type.NUMBER },
+              recommendedMusicVibe: { type: Type.STRING },
+              suggestedDuckLevel: { type: Type.NUMBER },
+              sfxTip: { type: Type.STRING },
+            },
+            required: [
+              "recommendedSearch",
+              "vibeReason",
+              "recommendedVoice",
+              "voicePersona",
+              "voiceRate",
+              "recommendedMusicVibe",
+              "suggestedDuckLevel",
+              "sfxTip",
+            ],
+          },
+          metadata: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              titleOptions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              caption: { type: Type.STRING },
+              captionOptions: {
                 type: Type.ARRAY,
                 items: {
                   type: Type.OBJECT,
                   properties: {
-                    tag: { type: Type.STRING },
+                    label: { type: Type.STRING },
                     text: { type: Type.STRING },
                   },
-                  required: ["tag", "text"],
+                  required: ["label", "text"],
                 },
               },
-              beats: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    duration: { type: Type.NUMBER },
-                    narration: { type: Type.STRING },
-                    visualType: { type: Type.STRING },
-                    prompt: { type: Type.STRING },
-                    codeSnippet: { type: Type.STRING },
-                    sfx: { type: Type.STRING },
-                  },
-                  required: ["duration", "narration", "visualType", "prompt", "codeSnippet", "sfx"],
-                },
-              },
-              musicVibe: { type: Type.STRING },
-              metadata: {
-                type: Type.OBJECT,
-                properties: {
-                  title: { type: Type.STRING },
-                  caption: { type: Type.STRING },
-                  tags: { type: Type.STRING },
-                },
-                required: ["title", "caption", "tags"],
-              },
+              pinnedComment: { type: Type.STRING },
+              tags: { type: Type.STRING },
             },
-            required: ["hooks", "beats", "musicVibe", "metadata"],
+            required: [
+              "title",
+              "titleOptions",
+              "caption",
+              "captionOptions",
+              "pinnedComment",
+              "tags",
+            ],
           },
         },
+        required: ["hooks", "beats", "musicVibe", "audioRecommendation", "metadata"],
       });
 
-      const text = (response.text ?? "{}").trim();
-      const parsed = JSON.parse(text);
       res.json(parsed);
     } catch (err) {
       const { status, message } = getApiErrorStatus(err);
@@ -238,30 +367,119 @@ Requirements:
       const scriptText = typeof req.body?.scriptText === "string" ? req.body.scriptText.trim() : "";
       const angle = typeof req.body?.angle === "string" ? req.body.angle : "breakdown";
 
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: `You are an audio director for short-form developer videos (TikTok / Reels / Shorts).
-Analyze this script and angle (${angle}) and recommend a background music search query, brief pacing reason, voice persona, and ideal speech rate (0.95 to 1.15).
+      const parsed = await generateStructuredJson(
+        `You are an elite sound designer and audio director for short-form videos (TikTok / Reels / Shorts).
+Analyze the actual topic, emotional tone, and pacing of this script (angle: ${angle})—it can be ANY niche (tech, storytelling, business, design, science, lifestyle, etc.).
+Recommend:
+- recommendedSearch: specific 2-4 word instrumental track search query matching the mood.
+- vibeReason: 1-2 crisp sentences explaining why this sound fits the story arc.
+- recommendedVoice: one of "Kore", "Puck", "Charon", "Fenrir", "Zephyr".
+- voicePersona: expressive narration delivery style.
+- voiceRate: ideal speed between 0.92 and 1.15.
+- recommendedMusicVibe: best synth fallback ("phonk", "synthwave", or "lofi").
+- suggestedDuckLevel: ideal background music % under voice (14 to 32).
+- sfxTip: one concise tip for transition hits & breathing room.
+
 Script:
 """
-${scriptText.slice(0, 3000)}
+${scriptText.slice(0, 4000)}
 """`,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              recommendedSearch: { type: Type.STRING },
-              vibeReason: { type: Type.STRING },
-              voicePersona: { type: Type.STRING },
-              voiceRate: { type: Type.NUMBER },
-            },
-            required: ["recommendedSearch", "vibeReason", "voicePersona", "voiceRate"],
+        {
+          type: Type.OBJECT,
+          properties: {
+            recommendedSearch: { type: Type.STRING },
+            vibeReason: { type: Type.STRING },
+            recommendedVoice: { type: Type.STRING },
+            voicePersona: { type: Type.STRING },
+            voiceRate: { type: Type.NUMBER },
+            recommendedMusicVibe: { type: Type.STRING },
+            suggestedDuckLevel: { type: Type.NUMBER },
+            sfxTip: { type: Type.STRING },
           },
+          required: [
+            "recommendedSearch",
+            "vibeReason",
+            "recommendedVoice",
+            "voicePersona",
+            "voiceRate",
+            "recommendedMusicVibe",
+            "suggestedDuckLevel",
+            "sfxTip",
+          ],
         },
-      });
+      );
 
-      const parsed = JSON.parse((response.text ?? "{}").trim());
+      res.json(parsed);
+    } catch (err) {
+      const { status, message } = getApiErrorStatus(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/ai/metadata", async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: "GEMINI_API_KEY is not configured on the server." });
+        return;
+      }
+
+      const rawInput = typeof req.body?.rawInput === "string" ? req.body.rawInput.trim() : "";
+      const scriptText = typeof req.body?.scriptText === "string" ? req.body.scriptText.trim() : "";
+      const angle = typeof req.body?.angle === "string" ? req.body.angle : "breakdown";
+
+      if (!rawInput && !scriptText) {
+        res.status(400).json({ error: "Topic or script is required to generate titles and captions." });
+        return;
+      }
+
+      const parsed = await generateStructuredJson(
+        `You are a top growth strategist for TikTok, Instagram Reels, and YouTube Shorts.
+Write sharper, higher-converting titles, captions, a pinned comment, and targeted hashtags for this short-form video (angle: ${angle}).
+Avoid generic hype, clickbait clichés, or ALL CAPS spam. Be concrete, curious, and human.
+
+Topic:
+"""
+${rawInput.slice(0, 2000)}
+"""
+Script:
+"""
+${scriptText.slice(0, 4000)}
+"""
+
+Return:
+- title: strongest primary title (under 62 chars).
+- titleOptions: exactly 3 distinct title angles (curiosity, outcome/proof, bold take).
+- caption: strongest primary caption (2-4 punchy lines with line breaks and question CTA).
+- captionOptions: exactly 3 distinct caption styles with { label, text } ("Short & Punchy", "Deep Value", "Debate Starter").
+- pinnedComment: one smart comment to pin right after posting to boost replies.
+- tags: 5-7 relevant niche hashtags.`,
+        {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            titleOptions: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            caption: { type: Type.STRING },
+            captionOptions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  label: { type: Type.STRING },
+                  text: { type: Type.STRING },
+                },
+                required: ["label", "text"],
+              },
+            },
+            pinnedComment: { type: Type.STRING },
+            tags: { type: Type.STRING },
+          },
+          required: ["title", "titleOptions", "caption", "captionOptions", "pinnedComment", "tags"],
+        },
+      );
+
       res.json(parsed);
     } catch (err) {
       const { status, message } = getApiErrorStatus(err);
@@ -526,9 +744,10 @@ Technical requirements:
 
   async function tryCloudflareFlux(
     fullPrompt: string,
-    seed: number,
   ): Promise<{ imageUrl?: string; error?: string }> {
-    const accountId = cleanEnvSecret(process.env.CF_ACCOUNT_ID);
+    const rawAccountId = cleanEnvSecret(process.env.CF_ACCOUNT_ID);
+    const hexMatch = rawAccountId.match(/\b([a-f0-9]{32})\b/i);
+    const accountId = hexMatch ? hexMatch[1] : rawAccountId;
     const apiToken = cleanEnvSecret(process.env.CF_API_TOKEN);
     if (!accountId || !apiToken) {
       return { error: "Cloudflare Workers AI keys not configured." };
@@ -548,7 +767,6 @@ Technical requirements:
           body: JSON.stringify({
             prompt: fullPrompt.slice(0, 1800),
             steps: 4,
-            seed: Math.max(1, Math.min(2147483647, seed)),
           }),
           signal: controller.signal,
         },
@@ -672,7 +890,7 @@ Technical requirements:
 
       // 2. Cloudflare Workers AI (Free tier: 10,000 neurons/day, no card required)
       if (engine === "cloudflare" || (engine === "auto" && process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN)) {
-        const cfResult = await tryCloudflareFlux(fullPrompt, seed);
+        const cfResult = await tryCloudflareFlux(fullPrompt);
         if (cfResult.imageUrl) {
           res.json({
             imageUrl: cfResult.imageUrl,

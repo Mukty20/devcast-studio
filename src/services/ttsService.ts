@@ -158,27 +158,39 @@ function getLocalAudioRecommendation(
   angle: ContentAngle,
 ): AudioRecommendation {
   const lower = scriptText.toLowerCase();
-  if (angle === 'review' || lower.includes('stop') || lower.includes('fast')) {
+  if (angle === 'review' || lower.includes('stop') || lower.includes('mistake')) {
     return {
       recommendedSearch: 'drift phonk instrumental',
-      vibeReason: 'High-momentum 128 BPM drive keeps hot takes and rapid code cuts punchy.',
-      voicePersona: 'Confident, fast-paced tech reviewer',
+      vibeReason: 'High-momentum 128 BPM drive keeps sharp takes and rapid visual cuts punchy.',
+      recommendedVoice: 'Fenrir',
+      voicePersona: 'Confident, fast-paced reviewer with crisp emphasis',
       voiceRate: 1.08,
+      recommendedMusicVibe: 'phonk',
+      suggestedDuckLevel: 26,
+      sfxTip: 'Hit a sub-drop on the opening hook and quick whooshes on verdict shifts.',
     };
   }
-  if (angle === 'build' || lower.includes('fix') || lower.includes('ship')) {
+  if (angle === 'build' || lower.includes('built') || lower.includes('ship')) {
     return {
-      recommendedSearch: 'lofi coding chill beats',
-      vibeReason: 'Warm 88 BPM lo-fi pocket gives builder logs relaxed authority without masking speech.',
-      voicePersona: 'Calm, practical indie builder',
-      voiceRate: 1.0,
+      recommendedSearch: 'lofi chill storytelling beats',
+      vibeReason: 'Warm 88 BPM pocket gives creator logs clarity and flow without competing with narration.',
+      recommendedVoice: 'Puck',
+      voicePersona: 'Warm, practical creator sharing hands-on lessons',
+      voiceRate: 1.02,
+      recommendedMusicVibe: 'lofi',
+      suggestedDuckLevel: 20,
+      sfxTip: 'Use soft whooshes between scenes and leave a brief pause before the payoff.',
     };
   }
   return {
-    recommendedSearch: 'dark synthwave cyberpunk',
-    vibeReason: 'Crisp 114 BPM synthwave pulse builds technical tension across architecture reveals.',
-    voicePersona: 'Clear, analytical systems explainer',
-    voiceRate: 1.04,
+    recommendedSearch: 'cinematic ambient explainer',
+    vibeReason: 'Measured pulse builds curiosity and keeps complex explanations easy to follow.',
+    recommendedVoice: 'Zephyr',
+    voicePersona: 'Clear, curious documentary explainer',
+    voiceRate: 1.03,
+    recommendedMusicVibe: 'synthwave',
+    suggestedDuckLevel: 22,
+    sfxTip: 'Place a sub-drop on Scene 1 and crisp transitions right before the twist.',
   };
 }
 
@@ -199,11 +211,25 @@ export async function recommendAudioDirection(
     if (res.ok) {
       const data = (await res.json()) as Partial<AudioRecommendation>;
       if (data.recommendedSearch && data.vibeReason) {
+        const validVoices = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+        const recommendedVoice =
+          data.recommendedVoice && validVoices.has(data.recommendedVoice)
+            ? data.recommendedVoice
+            : 'Kore';
+        const validVibes = new Set(['phonk', 'synthwave', 'lofi']);
+        const recommendedMusicVibe =
+          data.recommendedMusicVibe && validVibes.has(data.recommendedMusicVibe)
+            ? data.recommendedMusicVibe
+            : 'synthwave';
         return {
           recommendedSearch: data.recommendedSearch,
           vibeReason: data.vibeReason,
-          voicePersona: data.voicePersona || 'Clear developer narrator',
-          voiceRate: Math.max(0.85, Math.min(1.25, Number(data.voiceRate) || 1.04)),
+          recommendedVoice,
+          voicePersona: data.voicePersona || 'Clear creator narration',
+          voiceRate: Math.max(0.85, Math.min(1.25, Number(data.voiceRate) || 1.03)),
+          recommendedMusicVibe,
+          suggestedDuckLevel: Math.max(10, Math.min(45, Math.round(Number(data.suggestedDuckLevel) || 22))),
+          sfxTip: data.sfxTip || 'Open with a sub-drop and cut cleanly into each scene.',
         };
       }
     }
@@ -247,8 +273,11 @@ export async function recommendAudioDirection(
             return {
               recommendedSearch: parsed.recommendedSearch,
               vibeReason: parsed.vibeReason,
-              voicePersona: parsed.voicePersona || 'Clear developer narrator',
-              voiceRate: Math.max(0.85, Math.min(1.25, Number(parsed.voiceRate) || 1.04)),
+              recommendedVoice: 'Kore',
+              voicePersona: parsed.voicePersona || 'Clear creator narration',
+              voiceRate: Math.max(0.85, Math.min(1.25, Number(parsed.voiceRate) || 1.03)),
+              recommendedMusicVibe: 'synthwave',
+              suggestedDuckLevel: 22,
             };
           }
         }

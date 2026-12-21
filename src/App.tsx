@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Check,
   Code2,
   Copy,
@@ -9,6 +11,7 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -35,6 +38,7 @@ import {
   STUDIO_BROLL_PRESETS,
   buildFluxImageUrl,
   generateProjectFromPrompt,
+  generatePublishMetadata,
   generateSceneImage,
   isLegacyBrokenImageUrl,
 } from './services/aiService';
@@ -176,8 +180,10 @@ export default function App() {
   const [useBrowserSpeech, setUseBrowserSpeech] = useState(true);
 
   const [generatingScript, setGeneratingScript] = useState(false);
+  const [generationStatus, setGenerationStatus] = useState<string | null>(null);
   const [scriptError, setScriptError] = useState<string | null>(null);
   const [regeneratingBeatId, setRegeneratingBeatId] = useState<string | null>(null);
+  const [regeneratingMeta, setRegeneratingMeta] = useState(false);
   const [imageNotices, setImageNotices] = useState<Record<string, string>>({});
   const [imageEngine, setImageEngine] = useState<ImageEngine>('auto');
 
@@ -231,11 +237,12 @@ export default function App() {
 
   async function handleGenerateProject() {
     if (!project.rawInput.trim()) {
-      setScriptError('Enter a code snippet, commit diff, or tech topic first.');
+      setScriptError('Enter a topic, story, commit diff, or code snippet first.');
       return;
     }
 
     setGeneratingScript(true);
+    setGenerationStatus('Analyzing topic, writing 5-scene arc & sound plan...');
     setScriptError(null);
     try {
       const groqKey = localStorage.getItem('dc_groq') || '';
@@ -250,20 +257,71 @@ export default function App() {
 
       const nextBeats = generated.beats && generated.beats.length > 0 ? generated.beats : project.beats;
       const scriptText = nextBeats.map((b) => b.narration).join(' ');
-      const audioRec = await recommendAudioDirection(scriptText, project.angle, '', groqKey);
+      const audioRec =
+        generated.recommendation ?? (await recommendAudioDirection(scriptText, project.angle, '', groqKey));
 
       setProject((prev) => ({
         ...prev,
         hooks: generated.hooks && generated.hooks.length > 0 ? generated.hooks : prev.hooks,
         beats: nextBeats,
-        musicVibe: generated.musicVibe ?? prev.musicVibe,
+        musicVibe: generated.musicVibe ?? audioRec.recommendedMusicVibe ?? prev.musicVibe,
+        duckLevel: audioRec.suggestedDuckLevel ?? prev.duckLevel,
         metadata: generated.metadata ?? prev.metadata,
         recommendation: audioRec,
       }));
+
+      // Auto-generate bespoke scene visuals for AI beats (all of them if Cloudflare FLUX is active, else first beat)
+      const healthRes = await fetch('/api/health').catch(() => null);
+      const health = healthRes && healthRes.ok
+        ? ((await healthRes.json()) as { cloudflareConfigured?: boolean; pollinationsKeyConfigured?: boolean })
+        : null;
+      const aiBeats = nextBeats.filter((b) => b.visualType === 'ai');
+      const maxAuto = health?.cloudflareConfigured || health?.pollinationsKeyConfigured ? aiBeats.length : Math.min(1, aiBeats.length);
+
+      for (let i = 0; i < maxAuto; i++) {
+        const beat = aiBeats[i];
+        setGenerationStatus(`Generating scene visual ${i + 1}/${maxAuto}...`);
+        const imgResult = await generateSceneImage({
+          prompt: beat.prompt,
+          style: beat.imageStyle ?? 'freeform',
+          negativePrompt: beat.negativePrompt ?? '',
+          engine: imageEngine,
+        });
+        if (imgResult.imageUrl) {
+          setProject((prev) => ({
+            ...prev,
+            beats: prev.beats.map((b) =>
+              b.id === beat.id ? { ...b, imageUrl: imgResult.imageUrl } : b,
+            ),
+          }));
+        }
+        if (imgResult.notice) {
+          setImageNotices((prev) => ({ ...prev, [beat.id]: imgResult.notice! }));
+        }
+      }
+      setGenerationStatus(
+        maxAuto > 0
+          ? `Ready — generated ${nextBeats.length} scenes, ${maxAuto} bespoke visual${maxAuto === 1 ? '' : 's'}, sound plan & titles.`
+          : 'Ready — storyboard, sound plan & title options updated.',
+      );
     } catch {
       setScriptError('Could not generate script. Please try again.');
+      setGenerationStatus(null);
     } finally {
       setGeneratingScript(false);
+    }
+  }
+
+  async function handleRegenerateMetadata() {
+    setRegeneratingMeta(true);
+    try {
+      const scriptText = project.beats.map((b) => b.narration).join(' ');
+      const updated = await generatePublishMetadata(project.rawInput, scriptText, project.angle);
+      if (updated) {
+        setProject((prev) => ({ ...prev, metadata: updated }));
+      }
+    } finally {
+      setRegeneratingMeta(false);
     }
   }
 
@@ -328,19 +386,77 @@ export default function App() {
     reader.readAsDataURL(file);
   }
 
-  function handleAddBeat() {
-    const prompt = 'Minimalist dark developer workstation monitor showing clean terminal logs, subtle blue light, 9:16 vertical';
+  function handleAddBeat(visualType: VisualType = 'ai', insertAfterIndex?: number) {
+    const newId = `beat-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const starterPrompt =
+      'Describe any scene, subject, lighting, mood, or art style for this frame';
     const newBeat: Beat = {
-      id: `beat-${Date.now()}`,
-      duration: 4,
-      narration: 'Here is the final takeaway to apply in your next build.',
-      visualType: 'code',
-      prompt,
-      codeSnippet: `// Ready to deploy\nexport const ready = true;`,
+      id: newId,
+      duration: 5,
+      narration:
+        visualType === 'code'
+          ? 'Walk through the exact snippet powering this step.'
+          : visualType === 'palette'
+            ? 'Highlight the core takeaway clearly on screen.'
+            : 'Describe what happens in this scene.',
+      visualType,
+      prompt: starterPrompt,
+      imageStyle: 'freeform',
+      palette: {
+        moodName: 'Custom Scene',
+        colors: ['#0f172a', '#1e293b', '#6366f1', '#f8fafc'],
+        headline: 'Your Key Idea Here',
+      },
+      codeSnippet:
+        visualType === 'code' ? `// Add your snippet\nexport const step = "READY";` : '',
       sfx: 'whoosh',
-      imageUrl: buildFluxImageUrl(prompt, Math.floor(Math.random() * 500) + 50),
+      imageUrl:
+        visualType === 'ai'
+          ? buildFluxImageUrl(starterPrompt, Math.floor(Math.random() * 500) + 50)
+          : undefined,
     };
-    setProject((prev) => ({ ...prev, beats: [...prev.beats, newBeat] }));
+    setProject((prev) => {
+      const next = [...prev.beats];
+      if (typeof insertAfterIndex === 'number' && insertAfterIndex >= 0 && insertAfterIndex < next.length) {
+        next.splice(insertAfterIndex + 1, 0, newBeat);
+      } else {
+        next.push(newBeat);
+      }
+      return { ...prev, beats: next };
+    });
+    window.setTimeout(() => {
+      document.getElementById(newId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  }
+
+  function handleDuplicateBeat(index: number) {
+    const source = project.beats[index];
+    if (!source) return;
+    const copyId = `beat-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const duplicate: Beat = {
+      ...source,
+      id: copyId,
+      palette: source.palette ? { ...source.palette, colors: [...source.palette.colors] } : undefined,
+    };
+    setProject((prev) => {
+      const next = [...prev.beats];
+      next.splice(index + 1, 0, duplicate);
+      return { ...prev, beats: next };
+    });
+    window.setTimeout(() => {
+      document.getElementById(copyId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  }
+
+  function handleMoveBeat(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    setProject((prev) => {
+      if (target < 0 || target >= prev.beats.length) return prev;
+      const next = [...prev.beats];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return { ...prev, beats: next };
+    });
   }
 
   function handleDeleteBeat(beatId: string) {
@@ -605,20 +721,23 @@ export default function App() {
                 </div>
 
                 {scriptError && <p className="text-xs text-rose-400">{scriptError}</p>}
+                {generationStatus && !scriptError && (
+                  <p className="text-xs text-emerald-400">{generationStatus}</p>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => void handleGenerateProject()}
                     disabled={generatingScript}
-                    className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#32b69f] px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     {generatingScript ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <Sparkles className="w-4 h-4" />
                     )}
-                    {generatingScript ? 'Generating Hooks & Scenes...' : 'Generate Hooks & Scenes'}
+                    {generatingScript ? 'Directing Full Video...' : 'Generate Deep Script, Visuals & Sound'}
                   </button>
 
                   <button
@@ -676,20 +795,39 @@ export default function App() {
                     Edit spoken narration, visual slide type, code snippets, and transition SFX per scene.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleAddBeat}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Scene
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleAddBeat('ai')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    AI Image
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddBeat('palette')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Palette Card
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddBeat('code')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Code Card
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-4">
                 {project.beats.map((beat, idx) => (
                   <article
                     key={beat.id}
+                    id={beat.id}
                     className="rounded-xl border border-zinc-800 bg-[#111116] p-5 space-y-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -718,7 +856,8 @@ export default function App() {
                         {/* Visual Mode Toggle */}
                         <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
                           {([
-                            { id: 'ai', label: 'AI Visual', icon: ImageIcon },
+                            { id: 'ai', label: 'AI Image', icon: ImageIcon },
+                            { id: 'palette', label: 'Palette Card', icon: Palette },
                             { id: 'code', label: 'Code Card', icon: Code2 },
                           ] as const).map((mode) => {
                             const Icon = mode.icon;
@@ -771,16 +910,48 @@ export default function App() {
                           <Volume2 className="w-3.5 h-3.5" />
                         </button>
 
-                        {project.beats.length > 1 && (
+                        <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => handleDeleteBeat(beat.id)}
-                            aria-label="Delete scene"
-                            className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                            onClick={() => handleMoveBeat(idx, -1)}
+                            disabled={idx === 0}
+                            aria-label="Move scene up"
+                            title="Move up"
+                            className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <ArrowUp className="w-3.5 h-3.5" />
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            onClick={() => handleMoveBeat(idx, 1)}
+                            disabled={idx === project.beats.length - 1}
+                            aria-label="Move scene down"
+                            title="Move down"
+                            className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateBeat(idx)}
+                            aria-label="Duplicate scene"
+                            title="Duplicate scene"
+                            className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          {project.beats.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBeat(beat.id)}
+                              aria-label="Delete scene"
+                              title="Delete scene"
+                              className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -796,6 +967,11 @@ export default function App() {
                         }
                         className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
                       />
+                      {beat.visualReason && (
+                        <p className="text-[11px] text-indigo-300/80 mt-1.5">
+                          Director note: {beat.visualReason}
+                        </p>
+                      )}
                     </div>
 
                     {beat.visualType === 'ai' ? (
@@ -937,6 +1113,85 @@ export default function App() {
                           )}
                         </div>
                       </div>
+                    ) : beat.visualType === 'palette' ? (
+                      <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <label className="space-y-1">
+                            <span className="block text-xs font-medium text-zinc-400">
+                              Mood Label
+                            </span>
+                            <input
+                              type="text"
+                              value={beat.palette?.moodName ?? 'Editorial Mood'}
+                              onChange={(e) =>
+                                handleUpdateBeat(beat.id, {
+                                  palette: {
+                                    moodName: e.target.value,
+                                    colors: beat.palette?.colors ?? ['#0f172a', '#1e293b', '#6366f1', '#10b981'],
+                                    headline: beat.palette?.headline ?? beat.narration.slice(0, 42),
+                                  },
+                                })
+                              }
+                              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="block text-xs font-medium text-zinc-400">
+                              Focal Card Headline
+                            </span>
+                            <input
+                              type="text"
+                              value={beat.palette?.headline ?? ''}
+                              onChange={(e) =>
+                                handleUpdateBeat(beat.id, {
+                                  palette: {
+                                    moodName: beat.palette?.moodName ?? 'Editorial Mood',
+                                    colors: beat.palette?.colors ?? ['#0f172a', '#1e293b', '#6366f1', '#10b981'],
+                                    headline: e.target.value,
+                                  },
+                                })
+                              }
+                              placeholder="Punchy 3-7 word takeaway..."
+                              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                        <div className="space-y-1.5">
+                          <span className="block text-xs font-medium text-zinc-400">
+                            Scene Color Palette (click any swatch to tweak)
+                          </span>
+                          <div className="flex flex-wrap gap-2">
+                            {(beat.palette?.colors ?? ['#0f172a', '#1e293b', '#6366f1', '#10b981']).map((hex, cIdx) => (
+                              <label
+                                key={`${beat.id}-color-${cIdx}`}
+                                className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 cursor-pointer"
+                              >
+                                <input
+                                  type="color"
+                                  value={/^#[0-9a-fA-F]{6}$/.test(hex) ? hex : '#6366f1'}
+                                  onChange={(e) => {
+                                    const nextColors = [
+                                      ...(beat.palette?.colors ?? ['#0f172a', '#1e293b', '#6366f1', '#10b981']),
+                                    ];
+                                    nextColors[cIdx] = e.target.value;
+                                    handleUpdateBeat(beat.id, {
+                                      palette: {
+                                        moodName: beat.palette?.moodName ?? 'Editorial Mood',
+                                        colors: nextColors,
+                                        headline: beat.palette?.headline ?? '',
+                                      },
+                                    });
+                                  }}
+                                  className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
+                                />
+                                <span className="text-[11px] font-mono text-zinc-300 uppercase">
+                                  {hex}
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
                     ) : (
                       <div>
                         <label className="block text-xs font-medium text-zinc-400 mb-1.5">
@@ -952,8 +1207,69 @@ export default function App() {
                         />
                       </div>
                     )}
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-zinc-800/60">
+                      <span className="text-[11px] text-zinc-500 mr-auto">
+                        Insert after Scene {idx + 1}:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleAddBeat('ai', idx)}
+                        className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Image
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddBeat('palette', idx)}
+                        className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Palette
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddBeat('code', idx)}
+                        className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Code
+                      </button>
+                    </div>
                   </article>
                 ))}
+              </div>
+
+              <div className="rounded-xl border border-dashed border-zinc-700 bg-zinc-950/40 p-4 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-zinc-400">
+                  Add a new scene to the end of your video:
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleAddBeat('ai')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    Add AI Image
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddBeat('palette')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    Add Palette Card
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddBeat('code')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Code2 className="w-3.5 h-3.5" />
+                    Add Code Card
+                  </button>
+                </div>
               </div>
 
               <div className="flex justify-end pt-2">
@@ -1004,14 +1320,29 @@ export default function App() {
                       Copy platform metadata, download your asset bundle, or dispatch to an automation webhook.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleDownloadMetadataBundle}
-                    className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    Download Asset Bundle
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRegenerateMetadata()}
+                      disabled={regeneratingMeta}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs font-semibold text-zinc-100 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      {regeneratingMeta ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                      )}
+                      {regeneratingMeta ? 'Writing...' : 'Fresh Titles & Captions'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadMetadataBundle}
+                      className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      Download Asset Bundle
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-4">
@@ -1038,6 +1369,29 @@ export default function App() {
                       }
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
                     />
+                    {project.metadata.titleOptions && project.metadata.titleOptions.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {project.metadata.titleOptions.map((opt, idx) => (
+                          <button
+                            key={`title-opt-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              setProject((prev) => ({
+                                ...prev,
+                                metadata: { ...prev.metadata, title: opt },
+                              }))
+                            }
+                            className={`text-left rounded-md border px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+                              project.metadata.title === opt
+                                ? 'border-indigo-500 bg-indigo-500/15 text-indigo-200'
+                                : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -1053,7 +1407,7 @@ export default function App() {
                       </button>
                     </div>
                     <textarea
-                      rows={3}
+                      rows={4}
                       value={project.metadata.caption}
                       onChange={(e) =>
                         setProject((prev) => ({
@@ -1063,7 +1417,59 @@ export default function App() {
                       }
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
                     />
+                    {project.metadata.captionOptions && project.metadata.captionOptions.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {project.metadata.captionOptions.map((opt, idx) => (
+                          <button
+                            key={`cap-opt-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              setProject((prev) => ({
+                                ...prev,
+                                metadata: { ...prev.metadata, caption: opt.text },
+                              }))
+                            }
+                            className={`rounded-md border px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+                              project.metadata.caption === opt.text
+                                ? 'border-indigo-500 bg-indigo-500/15 text-indigo-200'
+                                : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            Use &ldquo;{opt.label}&rdquo;
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
+
+                  {project.metadata.pinnedComment !== undefined && (
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-xs font-medium text-zinc-300">Pinned Comment (Engagement Trigger)</label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText('pinned', project.metadata.pinnedComment || '')
+                          }
+                          className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                        >
+                          {copiedKey === 'pinned' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedKey === 'pinned' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={project.metadata.pinnedComment}
+                        onChange={(e) =>
+                          setProject((prev) => ({
+                            ...prev,
+                            metadata: { ...prev.metadata, pinnedComment: e.target.value },
+                          }))
+                        }
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-200 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
 
                   <div>
                     <div className="flex items-center justify-between mb-1.5">

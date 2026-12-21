@@ -1,4 +1,4 @@
-export type VisualType = 'ai' | 'code';
+export type VisualType = 'ai' | 'palette' | 'code';
 
 export type ImageStyle =
   | 'freeform'
@@ -26,9 +26,17 @@ export type ContentAngle = 'build' | 'breakdown' | 'review';
 
 export type StudioStep = 'idea' | 'scenes' | 'sound' | 'publish';
 
+export type GeminiVoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+
 export interface HookOption {
   tag: string;
   text: string;
+}
+
+export interface ScenePalette {
+  moodName: string;
+  colors: string[];
+  headline: string;
 }
 
 export interface Beat {
@@ -36,12 +44,14 @@ export interface Beat {
   duration: number;
   narration: string;
   visualType: VisualType;
+  visualReason?: string;
   prompt: string;
   codeSnippet: string;
   sfx: SfxType;
   imageUrl?: string;
   imageStyle?: ImageStyle;
   negativePrompt?: string;
+  palette?: ScenePalette;
 }
 
 export interface MusicTrack {
@@ -59,12 +69,24 @@ export interface AudioRecommendation {
   vibeReason: string;
   voicePersona: string;
   voiceRate: number;
+  recommendedVoice?: GeminiVoiceName;
+  recommendedMusicVibe?: MusicVibe;
+  suggestedDuckLevel?: number;
+  sfxTip?: string;
+}
+
+export interface CaptionOption {
+  label: string;
+  text: string;
 }
 
 export interface PublishMetadata {
   title: string;
   caption: string;
   tags: string;
+  titleOptions?: string[];
+  captionOptions?: CaptionOption[];
+  pinnedComment?: string;
 }
 
 export interface StudioProject {
