@@ -1,5 +1,21 @@
 export type VisualType = 'ai' | 'code';
 
+export type ImageStyle =
+  | 'freeform'
+  | 'photorealistic'
+  | 'cinematic'
+  | 'anime'
+  | '3d'
+  | 'illustration'
+  | 'watercolor'
+  | 'minimal'
+  | 'oil-painting'
+  | 'comic'
+  | 'pixel'
+  | 'cyberpunk';
+
+export type ImageEngine = 'auto' | 'pollinations' | 'cloudflare' | 'gemini-svg';
+
 export type SfxType = 'none' | 'subdrop' | 'whoosh' | 'keystroke';
 
 export type MusicVibe = 'phonk' | 'synthwave' | 'lofi';
@@ -24,6 +40,8 @@ export interface Beat {
   codeSnippet: string;
   sfx: SfxType;
   imageUrl?: string;
+  imageStyle?: ImageStyle;
+  negativePrompt?: string;
 }
 
 export interface MusicTrack {

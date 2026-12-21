@@ -2,12 +2,36 @@ import type {
   Beat,
   ContentAngle,
   HookOption,
+  ImageEngine,
+  ImageStyle,
   MusicVibe,
   PublishMetadata,
   SfxType,
   StudioProject,
   VisualType,
 } from '../types/studio';
+
+export const IMAGE_STYLE_OPTIONS: Array<{ id: ImageStyle; label: string }> = [
+  { id: 'freeform', label: 'Freeform (Your Prompt)' },
+  { id: 'photorealistic', label: 'Photorealistic' },
+  { id: 'cinematic', label: 'Cinematic Film' },
+  { id: 'anime', label: 'Anime / Manga' },
+  { id: '3d', label: '3D Render' },
+  { id: 'illustration', label: 'Editorial Illustration' },
+  { id: 'watercolor', label: 'Watercolor' },
+  { id: 'minimal', label: 'Minimal Flat Vector' },
+  { id: 'oil-painting', label: 'Oil Painting' },
+  { id: 'comic', label: 'Comic Book' },
+  { id: 'pixel', label: 'Pixel Art' },
+  { id: 'cyberpunk', label: 'Cyberpunk Neon' },
+];
+
+export const IMAGE_ENGINE_OPTIONS: Array<{ id: ImageEngine; label: string }> = [
+  { id: 'auto', label: 'Auto (Best Free)' },
+  { id: 'pollinations', label: 'Pollinations (Free Photo)' },
+  { id: 'cloudflare', label: 'Cloudflare FLUX (Free Key)' },
+  { id: 'gemini-svg', label: 'Gemini Vector Art' },
+];
 
 export const STUDIO_BROLL_PRESETS = [
   {
@@ -146,10 +170,32 @@ function renderLocalPromptVisualDataUrl(prompt: string, seed: number): string {
   return canvas.toDataURL('image/png');
 }
 
+export interface GenerateSceneImageOptions {
+  prompt: string;
+  style?: ImageStyle;
+  negativePrompt?: string;
+  engine?: ImageEngine;
+  seed?: number;
+}
+
+export interface GenerateSceneImageResult {
+  imageUrl: string;
+  source: 'cloudflare-flux' | 'pollinations' | 'hf-flux' | 'gemini-svg' | 'local-studio';
+  notice?: string;
+  error?: string;
+  retryAfterSec?: number;
+}
+
 export async function generateSceneImage(
-  prompt: string,
-  seed = Math.floor(Math.random() * 9000) + 100,
-): Promise<{ imageUrl: string; source: 'hf-flux' | 'gemini-svg' | 'local-studio'; notice?: string }> {
+  promptOrOptions: string | GenerateSceneImageOptions,
+  fallbackSeed = Math.floor(Math.random() * 900000) + 100,
+): Promise<GenerateSceneImageResult> {
+  const opts: GenerateSceneImageOptions =
+    typeof promptOrOptions === 'string'
+      ? { prompt: promptOrOptions, seed: fallbackSeed }
+      : promptOrOptions;
+  const seed = opts.seed ?? fallbackSeed;
+
   let serverNotice =
     'Generated local studio visual. Pick a studio photo below or upload an image anytime.';
 
@@ -157,31 +203,46 @@ export async function generateSceneImage(
     const res = await fetch('/api/ai/image', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({
+        prompt: opts.prompt,
+        style: opts.style ?? 'freeform',
+        negativePrompt: opts.negativePrompt ?? '',
+        engine: opts.engine ?? 'auto',
+        seed,
+      }),
     });
     const data = (await res.json().catch(() => ({}))) as {
       imageUrl?: string;
-      source?: 'hf-flux' | 'gemini-svg';
+      source?: 'cloudflare-flux' | 'pollinations' | 'hf-flux' | 'gemini-svg';
       notice?: string;
       error?: string;
-      needsHfToken?: boolean;
+      retryAfterSec?: number;
     };
     if (res.ok && data.imageUrl) {
       return {
         imageUrl: data.imageUrl,
-        source: data.source || 'hf-flux',
+        source: data.source || 'pollinations',
         notice: data.notice,
+        retryAfterSec: data.retryAfterSec,
       };
     }
-    if (data.error && !data.needsHfToken) {
-      serverNotice = `Live image API note: ${data.error} — using local studio visual instead.`;
+    if (data.error) {
+      serverNotice = data.error;
+    }
+    if (opts.engine && opts.engine !== 'auto') {
+      return {
+        imageUrl: '',
+        source: 'local-studio',
+        error: data.error || 'Image generation failed for the selected engine.',
+        retryAfterSec: data.retryAfterSec,
+      };
     }
   } catch {
-    // Fall back to local studio render
+    // Fall back to local studio render when auto mode encounters a network failure
   }
 
   return {
-    imageUrl: renderLocalPromptVisualDataUrl(prompt, seed),
+    imageUrl: renderLocalPromptVisualDataUrl(opts.prompt, seed),
     source: 'local-studio',
     notice: serverNotice,
   };

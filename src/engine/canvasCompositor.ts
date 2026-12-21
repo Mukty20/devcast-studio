@@ -309,19 +309,21 @@ export function renderFrameToCanvas(
   ctx.fillStyle = '#6366f1';
   ctx.fillRect(0, 0, Math.max(0, Math.min(1, totalProgress)) * width, 6);
 
-  // @devcast.studio watermark pill
+  // mukty_codes watermark pill
+  const watermarkText = 'mukty_codes';
   ctx.save();
-  drawRoundedRect(ctx, 20, 22, 146, 30, 15);
+  ctx.font = '600 13px "JetBrains Mono", monospace';
+  const pillW = Math.ceil(ctx.measureText(watermarkText).width) + 28;
+  drawRoundedRect(ctx, 20, 22, pillW, 30, 15);
   ctx.fillStyle = 'rgba(9, 9, 11, 0.72)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.fillStyle = '#e4e4e7';
-  ctx.font = '600 13px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('@devcast.studio', 93, 37);
+  ctx.fillText(watermarkText, 20 + pillW / 2, 37);
   ctx.restore();
 
   // Dynamic 4-word chunked captions at y = height - 210

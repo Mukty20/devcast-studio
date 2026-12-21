@@ -124,6 +124,8 @@ async function startServer() {
       ok: true,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
       hfConfigured: Boolean(process.env.HF_TOKEN),
+      cloudflareConfigured: Boolean(process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN),
+      pollinationsKeyConfigured: Boolean(process.env.POLLINATIONS_API_KEY),
     });
   });
 
@@ -161,7 +163,7 @@ Requirements:
 - Generate 3 distinct hook options with short category tags (e.g. "Builder Proof", "Curiosity Gap", "Fast Breakdown") and punchy spoken first lines under 14 words.
 - Generate exactly 4 timed scenes ("beats") alternating visualType between "ai" and "code" (beat 1: "ai", beat 2: "code", beat 3: "ai", beat 4: "code" or "ai").
 - Keep each beat's narration crisp (12-22 words), natural to speak aloud, and set duration between 4 and 7 seconds.
-- For "ai" beats, write a vivid vertical cyberpunk/studio photography prompt suitable for Flux image generation, and include a concise fallback codeSnippet anyway.
+- For "ai" beats, write a vivid, varied vertical 9:16 image prompt tailored specifically to the subject (do NOT force every scene into dark cyberpunk or server rooms—match the best visual mood, palette, lighting, and artistic style for each beat, e.g. editorial photography, clean studio shot, isometric 3D, architectural illustration, bright lifestyle, cinematic still, etc.), and include a concise fallback codeSnippet anyway.
 - For "code" beats, write a clean, readable 5-9 line TypeScript/JavaScript/shell codeSnippet relevant to the input (max 42 chars per line so it fits a vertical 9:16 terminal card cleanly).
 - Choose sfx from: "none", "subdrop", "whoosh", "keystroke". Use "subdrop" on beat 1, and "whoosh" or "keystroke" on transitions.
 - Choose musicVibe from: "phonk", "synthwave", "lofi".
@@ -455,24 +457,179 @@ ${scriptText.slice(0, 3000)}
     return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
   }
 
-  async function generateGeminiSvgVisual(prompt: string): Promise<string | null> {
+  const IMAGE_STYLE_PROMPTS: Record<string, string> = {
+    freeform: "",
+    photorealistic: "photorealistic candid photography, natural lighting, crisp lens detail, 35mm film quality",
+    cinematic: "cinematic film still, dramatic color grading, atmospheric depth of field, anamorphic composition",
+    anime: "high-craft anime illustration, expressive linework, vibrant cel shading, Studio-grade painted background",
+    "3d": "stylized 3D render, octane lighting, tactile materials, clean studio composition",
+    illustration: "editorial digital illustration, expressive brushwork, curated cohesive color palette",
+    watercolor: "hand-painted watercolor illustration, soft pigment washes, textured cold-press paper feel",
+    minimal: "minimalist flat vector graphic design, bold geometric shapes, clean negative space, modern poster aesthetic",
+    "oil-painting": "classic impasto oil painting, rich visible brushstrokes, museum lighting, painterly color harmony",
+    comic: "bold graphic novel comic book art, crisp ink outlines, dynamic halftone shading, vivid colors",
+    pixel: "detailed retro pixel art scene, crisp pixel grid, charming nostalgic palette, game backdrop quality",
+    cyberpunk: "cyberpunk sci-fi aesthetic, moody rain-slick reflections, luminous neon accents, futuristic atmosphere",
+  };
+
+  async function generateGeminiSvgVisual(
+    prompt: string,
+    style: string,
+    negativePrompt: string,
+  ): Promise<string | null> {
     if (!process.env.GEMINI_API_KEY) return null;
+    const styleDirective =
+      style && style !== "freeform" && IMAGE_STYLE_PROMPTS[style]
+        ? `Art Style: ${IMAGE_STYLE_PROMPTS[style]}.`
+        : "Art Style: Follow the user's prompt faithfully—choose the exact color palette, brightness (light, warm, pastel, vivid, or dark), artistic medium, and mood that best fits the prompt.";
+    const negativeDirective = negativePrompt
+      ? `\nAvoid these elements: ${negativePrompt.slice(0, 200)}.`
+      : "";
+
     const response = await ai.models.generateContent({
       model: "gemini-3.1-flash-lite",
-      contents: `Design a rich, atmospheric dark-mode 9:16 vertical tech illustration as a standalone SVG for this video scene prompt:
-"${prompt.slice(0, 600)}"
+      contents: `Create a high-craft, visually distinctive 9:16 vertical SVG artwork illustrating this scene:
+"${prompt.slice(0, 700)}"
+${styleDirective}${negativeDirective}
 
-Requirements:
+Important freedom rules:
+- DO NOT default to dark neon, cyberpunk, server racks, or indigo/emerald palettes unless the prompt explicitly asks for them!
+- Use the colors, lighting (sunny/warm/bright/pastel/muted/dark), shapes, and composition that authentically express the requested subject and style.
+- Add rich layered gradients, silhouettes, depth planes, textures/patterns, and thoughtful composition with key focal artwork between y=90 and y=690 so captions remain easy to read near the bottom.
+
+Technical requirements:
 - Return ONLY raw valid <svg>...</svg> markup (no markdown fences, no commentary).
 - Root tag MUST have: xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 960" width="540" height="960".
-- Use deep studio dark background (#09090b / #0f172a), layered linear/radial gradients, subtle glowing neon accents (indigo #6366f1, emerald #10b981, cyan #38bdf8, amber #f59e0b), crisp geometric architecture/monitors/racks/circuits/diagrams matching the prompt, and atmospheric light rays.
-- Keep key focal artwork between y=100 and y=680 so bottom captions stay legible.
 - No <script>, no <foreignObject>, no external image URLs.`,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
       },
     });
     return sanitizeAndEncodeSvg(response.text ?? "");
+  }
+
+  function cleanEnvSecret(val: string | undefined): string {
+    return (val ?? "").replace(/^["']|["']$/g, "").trim();
+  }
+
+  function composeStyledPrompt(rawPrompt: string, style: string, negativePrompt: string): string {
+    const parts: string[] = [rawPrompt.slice(0, 600)];
+    const styleSuffix = style && style !== "freeform" ? IMAGE_STYLE_PROMPTS[style] : "";
+    if (styleSuffix) {
+      parts.push(styleSuffix);
+    }
+    if (negativePrompt) {
+      parts.push(`no ${negativePrompt.slice(0, 160)}`);
+    }
+    return parts.join(", ");
+  }
+
+  async function tryCloudflareFlux(
+    fullPrompt: string,
+    seed: number,
+  ): Promise<{ imageUrl?: string; error?: string }> {
+    const accountId = cleanEnvSecret(process.env.CF_ACCOUNT_ID);
+    const apiToken = cleanEnvSecret(process.env.CF_API_TOKEN);
+    if (!accountId || !apiToken) {
+      return { error: "Cloudflare Workers AI keys not configured." };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    try {
+      const upstream = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            prompt: fullPrompt.slice(0, 1800),
+            steps: 4,
+            seed: Math.max(1, Math.min(2147483647, seed)),
+          }),
+          signal: controller.signal,
+        },
+      );
+
+      if (!upstream.ok) {
+        const errText = (await upstream.text()).slice(0, 180);
+        return { error: `Cloudflare (${upstream.status}): ${errText}` };
+      }
+
+      const contentType = upstream.headers.get("content-type") || "";
+      if (contentType.includes("application/json")) {
+        const json = (await upstream.json()) as {
+          result?: { image?: string };
+          errors?: Array<{ message?: string }>;
+        };
+        const b64 = json.result?.image;
+        if (b64) {
+          return { imageUrl: b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}` };
+        }
+        return { error: json.errors?.[0]?.message || "Cloudflare returned no image payload." };
+      }
+
+      const buf = await upstream.arrayBuffer();
+      if (buf.byteLength > 500) {
+        const mime = contentType.startsWith("image/") ? contentType.split(";")[0] : "image/jpeg";
+        return { imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}` };
+      }
+      return { error: "Cloudflare returned an empty image." };
+    } catch (err) {
+      return { error: `Cloudflare: ${err instanceof Error ? err.message : "network error"}` };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  async function tryPollinationsImage(
+    fullPrompt: string,
+    seed: number,
+    negativePrompt: string,
+  ): Promise<{ imageUrl?: string; retryAfterSec?: number; error?: string }> {
+    const apiKey = cleanEnvSecret(process.env.POLLINATIONS_API_KEY);
+    const encodedPrompt = encodeURIComponent(fullPrompt.slice(0, 650));
+    const negQuery = negativePrompt ? `&negative_prompt=${encodeURIComponent(negativePrompt.slice(0, 160))}` : "";
+    const url = apiKey
+      ? `https://gen.pollinations.ai/image/${encodedPrompt}?width=540&height=960&seed=${seed}&model=flux&nologo=true${negQuery}&key=${encodeURIComponent(apiKey)}`
+      : `https://image.pollinations.ai/prompt/${encodedPrompt}?width=540&height=960&seed=${seed}&nologo=true${negQuery}`;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+    try {
+      const upstream = await fetch(url, { signal: controller.signal });
+      const contentType = upstream.headers.get("content-type") || "";
+      if (!upstream.ok) {
+        const errText = await upstream.text();
+        const retryMatch = errText.match(/Retry after\s+(\d+)s/i);
+        const retryAfterSec = retryMatch ? Number(retryMatch[1]) : undefined;
+        return {
+          retryAfterSec,
+          error:
+            upstream.status === 402 && retryAfterSec
+              ? `Pollinations free cooldown: wait ${retryAfterSec}s for another free real image.`
+              : `Pollinations (${upstream.status}): ${errText.slice(0, 140)}`,
+        };
+      }
+
+      if (!contentType.startsWith("image/")) {
+        return { error: "Pollinations returned a non-image response." };
+      }
+
+      const buf = await upstream.arrayBuffer();
+      if (buf.byteLength < 1000) {
+        return { error: "Pollinations returned an empty image." };
+      }
+      const mime = contentType.split(";")[0] || "image/jpeg";
+      return { imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}` };
+    } catch (err) {
+      return { error: `Pollinations: ${err instanceof Error ? err.message : "timeout or network error"}` };
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   app.post("/api/ai/image", async (req: Request, res: Response) => {
@@ -483,57 +640,99 @@ Requirements:
         return;
       }
 
-      const rawToken = process.env.HF_TOKEN ?? "";
-      const hfToken = rawToken.replace(/^["']|["']$/g, "").trim();
+      const style = typeof req.body?.style === "string" ? req.body.style.trim().toLowerCase() : "freeform";
+      const negativePrompt = typeof req.body?.negativePrompt === "string" ? req.body.negativePrompt.trim() : "";
+      const engine = typeof req.body?.engine === "string" ? req.body.engine.trim().toLowerCase() : "auto";
+      const rawSeed = Number(req.body?.seed);
+      const seed = Number.isFinite(rawSeed) && rawSeed > 0 ? Math.floor(rawSeed) : Math.floor(Math.random() * 900000) + 100;
+
+      const fullPrompt = composeStyledPrompt(prompt, style, negativePrompt);
       const errors: string[] = [];
-      let hfCreditsExhausted = false;
+      let retryAfterSec: number | undefined;
 
-      if (hfToken) {
-        const cleanPrompt = `${prompt.slice(0, 550)}, vertical 9:16 composition, high detail`;
-        const candidates = [
-          {
-            name: "fal-ai/flux/schnell",
-            url: "https://router.huggingface.co/fal-ai/fal-ai/flux/schnell",
-            body: { prompt: cleanPrompt, image_size: "portrait_16_9" },
-          },
-          {
-            name: "hf-inference/sd3",
-            url: "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-3-medium-diffusers",
-            body: { inputs: cleanPrompt },
-          },
-        ];
+      // 1. Explicit Gemini Vector Art
+      if (engine === "gemini-svg") {
+        if (!process.env.GEMINI_API_KEY) {
+          res.status(503).json({ error: "GEMINI_API_KEY is not configured in Settings > Secrets." });
+          return;
+        }
+        const svgDataUrl = await generateGeminiSvgVisual(prompt, style, negativePrompt);
+        if (svgDataUrl) {
+          res.json({
+            imageUrl: svgDataUrl,
+            source: "gemini-svg",
+            provider: "gemini-3.1-flash-lite",
+            notice: "Generated custom vector artwork matching your prompt & style.",
+          });
+          return;
+        }
+        res.status(502).json({ error: "Vector artwork generation returned empty output. Please retry." });
+        return;
+      }
 
-        for (const candidate of candidates) {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 12000);
-          try {
-            const upstream = await fetch(candidate.url, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${hfToken}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(candidate.body),
-              signal: controller.signal,
-            });
+      // 2. Cloudflare Workers AI (Free tier: 10,000 neurons/day, no card required)
+      if (engine === "cloudflare" || (engine === "auto" && process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN)) {
+        const cfResult = await tryCloudflareFlux(fullPrompt, seed);
+        if (cfResult.imageUrl) {
+          res.json({
+            imageUrl: cfResult.imageUrl,
+            source: "cloudflare-flux",
+            provider: "@cf/black-forest-labs/flux-1-schnell",
+          });
+          return;
+        }
+        if (cfResult.error) errors.push(cfResult.error);
+        if (engine === "cloudflare") {
+          res.status(502).json({ error: cfResult.error || "Cloudflare Workers AI image request failed." });
+          return;
+        }
+      }
 
+      // 3. Pollinations (Free real raster images, no key required; 1 image / 45s anonymous cooldown)
+      if (engine === "pollinations" || engine === "auto") {
+        const pollResult = await tryPollinationsImage(fullPrompt, seed, negativePrompt);
+        if (pollResult.imageUrl) {
+          res.json({
+            imageUrl: pollResult.imageUrl,
+            source: "pollinations",
+            provider: cleanEnvSecret(process.env.POLLINATIONS_API_KEY) ? "pollinations-key" : "pollinations-free",
+          });
+          return;
+        }
+        retryAfterSec = pollResult.retryAfterSec;
+        if (pollResult.error) errors.push(pollResult.error);
+        if (engine === "pollinations") {
+          res.status(pollResult.retryAfterSec ? 429 : 502).json({
+            error: pollResult.error || "Pollinations image request failed.",
+            retryAfterSec,
+          });
+          return;
+        }
+      }
+
+      // 4. Optional funded Hugging Face token
+      const hfToken = cleanEnvSecret(process.env.HF_TOKEN);
+      if (engine === "auto" && hfToken) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 12000);
+        try {
+          const upstream = await fetch("https://router.huggingface.co/fal-ai/fal-ai/flux/schnell", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${hfToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ prompt: fullPrompt, image_size: "portrait_16_9" }),
+            signal: controller.signal,
+          });
+          if (upstream.ok) {
             const contentType = upstream.headers.get("content-type") || "";
-            if (!upstream.ok) {
-              const errText = (await upstream.text()).slice(0, 160);
-              if (upstream.status === 402) hfCreditsExhausted = true;
-              errors.push(`${candidate.name} (${upstream.status}): ${errText}`);
-              continue;
-            }
-
             if (contentType.includes("application/json")) {
-              const json = (await upstream.json()) as {
-                images?: Array<{ url?: string }>;
-                image?: string;
-              };
+              const json = (await upstream.json()) as { images?: Array<{ url?: string }>; image?: string };
               const hostedUrl = json.images?.[0]?.url || json.image;
               if (hostedUrl) {
                 if (hostedUrl.startsWith("data:")) {
-                  res.json({ imageUrl: hostedUrl, source: "hf-flux", provider: candidate.name });
+                  res.json({ imageUrl: hostedUrl, source: "hf-flux", provider: "fal-ai/flux/schnell" });
                   return;
                 }
                 const imgRes = await fetch(hostedUrl);
@@ -543,46 +742,45 @@ Requirements:
                   res.json({
                     imageUrl: `data:${imgMime};base64,${Buffer.from(imgBuf).toString("base64")}`,
                     source: "hf-flux",
-                    provider: candidate.name,
+                    provider: "fal-ai/flux/schnell",
                   });
                   return;
                 }
               }
-              errors.push(`${candidate.name}: empty json image`);
-              continue;
+            } else {
+              const arrBuf = await upstream.arrayBuffer();
+              if (arrBuf.byteLength > 500) {
+                const mimeType = contentType.startsWith("image/") ? contentType.split(";")[0] : "image/jpeg";
+                res.json({
+                  imageUrl: `data:${mimeType};base64,${Buffer.from(arrBuf).toString("base64")}`,
+                  source: "hf-flux",
+                  provider: "fal-ai/flux/schnell",
+                });
+                return;
+              }
             }
-
-            const arrBuf = await upstream.arrayBuffer();
-            if (arrBuf.byteLength > 500) {
-              const mimeType = contentType.startsWith("image/") ? contentType.split(";")[0] : "image/jpeg";
-              res.json({
-                imageUrl: `data:${mimeType};base64,${Buffer.from(arrBuf).toString("base64")}`,
-                source: "hf-flux",
-                provider: candidate.name,
-              });
-              return;
-            }
-            errors.push(`${candidate.name}: small body (${arrBuf.byteLength})`);
-          } catch (err) {
-            errors.push(`${candidate.name}: ${err instanceof Error ? err.message : "network error"}`);
-          } finally {
-            clearTimeout(timeoutId);
+          } else {
+            errors.push(`HF (${upstream.status})`);
           }
+        } catch (err) {
+          errors.push(`HF: ${err instanceof Error ? err.message : "network error"}`);
+        } finally {
+          clearTimeout(timeoutId);
         }
       }
 
+      // 5. Unconstrained creative Gemini SVG fallback (matches any requested style & palette)
       if (process.env.GEMINI_API_KEY) {
         try {
-          const svgDataUrl = await generateGeminiSvgVisual(prompt);
+          const svgDataUrl = await generateGeminiSvgVisual(prompt, style, negativePrompt);
           if (svgDataUrl) {
-            const notice = hfCreditsExhausted
-              ? "Generated AI vector scene via Gemini (Hugging Face Inference credits are exhausted)."
-              : !hfToken
-                ? "Generated AI vector scene via Gemini."
-                : "Generated AI vector scene via Gemini (Hugging Face image endpoint unavailable).";
+            const notice = retryAfterSec
+              ? `Free real-image API cooling down (${retryAfterSec}s left). Showing custom vector art for now—retry in ${retryAfterSec}s for a real image, or add free CF_ACCOUNT_ID + CF_API_TOKEN (Cloudflare Workers AI).`
+              : "Showing custom vector artwork matching your prompt & style.";
             res.json({
               imageUrl: svgDataUrl,
               source: "gemini-svg",
+              retryAfterSec,
               notice,
             });
             return;
@@ -593,7 +791,8 @@ Requirements:
       }
 
       res.status(502).json({
-        error: errors.join(" | ") || "Image generation unavailable. Configure GEMINI_API_KEY or HF_TOKEN in Settings > Secrets.",
+        error: errors.join(" | ") || "Image generation unavailable right now.",
+        retryAfterSec,
       });
     } catch {
       res.status(500).json({ error: "Image generation request failed." });

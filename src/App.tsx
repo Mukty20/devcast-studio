@@ -22,12 +22,16 @@ import type {
   Beat,
   ContentAngle,
   GrowthLogEntry,
+  ImageEngine,
+  ImageStyle,
   SfxType,
   StudioProject,
   StudioStep,
   VisualType,
 } from './types/studio';
 import {
+  IMAGE_ENGINE_OPTIONS,
+  IMAGE_STYLE_OPTIONS,
   STUDIO_BROLL_PRESETS,
   buildFluxImageUrl,
   generateProjectFromPrompt,
@@ -175,6 +179,7 @@ export default function App() {
   const [scriptError, setScriptError] = useState<string | null>(null);
   const [regeneratingBeatId, setRegeneratingBeatId] = useState<string | null>(null);
   const [imageNotices, setImageNotices] = useState<Record<string, string>>({});
+  const [imageEngine, setImageEngine] = useState<ImageEngine>('auto');
 
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
   const [exportedThumbUrl, setExportedThumbUrl] = useState<string | null>(null);
@@ -282,12 +287,23 @@ export default function App() {
   async function handleRegenerateBeatImage(beat: Beat) {
     setRegeneratingBeatId(beat.id);
     try {
-      const seed = Math.floor(Math.random() * 9000) + 100;
-      const result = await generateSceneImage(beat.prompt, seed);
-      handleUpdateBeat(beat.id, { imageUrl: result.imageUrl, visualType: 'ai' });
+      const seed = Math.floor(Math.random() * 900000) + 100;
+      const result = await generateSceneImage({
+        prompt: beat.prompt,
+        style: beat.imageStyle ?? 'freeform',
+        negativePrompt: beat.negativePrompt ?? '',
+        engine: imageEngine,
+        seed,
+      });
+      if (result.imageUrl) {
+        handleUpdateBeat(beat.id, { imageUrl: result.imageUrl, visualType: 'ai' });
+      }
       setImageNotices((prev) => {
         const next = { ...prev };
-        if (result.notice) next[beat.id] = result.notice;
+        if (result.error) next[beat.id] = result.error;
+        else if (result.notice) next[beat.id] = result.notice;
+        else if (result.source === 'pollinations') next[beat.id] = 'Generated real image via Pollinations (free).';
+        else if (result.source === 'cloudflare-flux') next[beat.id] = 'Generated via Cloudflare FLUX (free tier).';
         else delete next[beat.id];
         return next;
       });
@@ -786,7 +802,7 @@ export default function App() {
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
                         <div className="sm:col-span-9 space-y-2.5">
                           <label className="block text-xs font-medium text-zinc-400">
-                            AI Visual Prompt
+                            AI Visual Prompt (describe any subject, mood, color, or scene)
                           </label>
                           <textarea
                             rows={2}
@@ -794,9 +810,66 @@ export default function App() {
                             onChange={(e) =>
                               handleUpdateBeat(beat.id, { prompt: e.target.value })
                             }
-                            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-200 focus:border-indigo-500 focus:outline-none"
+                            placeholder="e.g. Sunlit cozy coffee shop table with sketchbook, warm golden morning light, shallow depth of field..."
+                            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
                           />
-                          <div className="flex flex-wrap items-center gap-2">
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <label className="space-y-1">
+                              <span className="block text-[11px] font-medium text-zinc-500">
+                                Style
+                              </span>
+                              <select
+                                value={beat.imageStyle ?? 'freeform'}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, {
+                                    imageStyle: e.target.value as ImageStyle,
+                                  })
+                                }
+                                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                              >
+                                {IMAGE_STYLE_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+
+                            <label className="space-y-1">
+                              <span className="block text-[11px] font-medium text-zinc-500">
+                                Free Engine
+                              </span>
+                              <select
+                                value={imageEngine}
+                                onChange={(e) => setImageEngine(e.target.value as ImageEngine)}
+                                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                              >
+                                {IMAGE_ENGINE_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+
+                            <label className="space-y-1">
+                              <span className="block text-[11px] font-medium text-zinc-500">
+                                Avoid (Optional)
+                              </span>
+                              <input
+                                type="text"
+                                value={beat.negativePrompt ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, { negativePrompt: e.target.value })
+                                }
+                                placeholder="text, watermark, blurry"
+                                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
                             <button
                               type="button"
                               onClick={() => void handleRegenerateBeatImage(beat)}
