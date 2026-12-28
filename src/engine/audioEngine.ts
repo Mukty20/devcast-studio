@@ -3,6 +3,7 @@ import type { MusicVibe, SfxType } from '../types/studio';
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private masterDest: MediaStreamAudioDestinationNode | null = null;
+  private monitorGain: GainNode | null = null;
   private mediaElementGainMap = new WeakMap<HTMLAudioElement, GainNode>();
   private synthMasterGain: GainNode | null = null;
   private loopTimer: number | null = null;
@@ -17,12 +18,22 @@ class StudioAudioEngine {
       this.ctx = new AudioCtx();
       const dest = this.ctx.createMediaStreamDestination();
       this.masterDest = dest;
+      this.monitorGain = this.ctx.createGain();
+      this.monitorGain.gain.value = 1;
+      this.monitorGain.connect(this.ctx.destination);
       this.synthMasterGain = this.ctx.createGain();
       this.synthMasterGain.gain.value = 0.45;
-      this.synthMasterGain.connect(this.ctx.destination);
+      this.synthMasterGain.connect(this.monitorGain);
       this.synthMasterGain.connect(dest);
     }
     return this.ctx;
+  }
+
+  public setMonitorMuted(muted: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.monitorGain) return;
+    this.monitorGain.gain.cancelScheduledValues(ctx.currentTime);
+    this.monitorGain.gain.setValueAtTime(muted ? 0 : 1, ctx.currentTime);
   }
 
   public async resume(): Promise<void> {
@@ -55,7 +66,11 @@ class StudioAudioEngine {
       const gainNode = ctx.createGain();
       gainNode.gain.value = initialGain;
       source.connect(gainNode);
-      gainNode.connect(ctx.destination);
+      if (this.monitorGain) {
+        gainNode.connect(this.monitorGain);
+      } else {
+        gainNode.connect(ctx.destination);
+      }
       gainNode.connect(this.masterDest);
       this.mediaElementGainMap.set(el, gainNode);
       return gainNode;
@@ -245,7 +260,11 @@ class StudioAudioEngine {
     const now = ctx.currentTime;
     const sfxBus = ctx.createGain();
     sfxBus.gain.value = 0.7;
-    sfxBus.connect(ctx.destination);
+    if (this.monitorGain) {
+      sfxBus.connect(this.monitorGain);
+    } else {
+      sfxBus.connect(ctx.destination);
+    }
     sfxBus.connect(this.masterDest);
 
     if (sfx === 'subdrop') {

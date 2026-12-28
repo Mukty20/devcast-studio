@@ -76,7 +76,7 @@ export function buildFluxImageUrl(
   if (pollinationsKey && pollinationsKey.trim().length > 0) {
     return `https://gen.pollinations.ai/image/${encodeURIComponent(
       prompt,
-    )}?width=540&height=960&seed=${seed}&model=flux&key=${encodeURIComponent(
+    )}?width=1080&height=1920&seed=${seed}&model=flux&key=${encodeURIComponent(
       pollinationsKey.trim(),
     )}`;
   }
@@ -413,7 +413,7 @@ function normalizeAiPayload(
     : [];
 
   const beats: Beat[] = Array.isArray(parsed.beats)
-    ? parsed.beats.slice(0, 6).map((b, idx) => {
+    ? parsed.beats.slice(0, 8).map((b, idx) => {
         const prompt =
           b.prompt?.trim() ||
           'Editorial vertical 9:16 visual capturing the core subject with natural lighting and crisp composition';
@@ -686,3 +686,121 @@ export async function generateProjectFromPrompt(
 
   return buildDeterministicFallback(rawInput, angle, pollinationsKey);
 }
+
+export function stripSubtitleTimestamps(raw: string): string {
+  return raw
+    .replace(/^\uFEFF/, '')
+    .replace(/^WEBVTT.*$/gim, '')
+    .replace(/^NOTE\s.*$/gim, '')
+    .replace(/^\d+\s*$/gm, '')
+    .replace(/\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}[^\n]*/g, '')
+    .replace(/\d{1,2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}[,.]\d{3}[^\n]*/g, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function buildLocalScriptStoryboard(
+  cleanedScript: string,
+  angle: ContentAngle,
+  pollinationsKey?: string,
+): Partial<StudioProject> {
+  const paragraphs = cleanedScript
+    .split(/\n{2,}|(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  const chunks: string[] = [];
+  let current = '';
+  for (const seg of paragraphs) {
+    const candidate = current ? `${current} ${seg}` : seg;
+    const wordCount = candidate.split(/\s+/).filter(Boolean).length;
+    if (current && wordCount > 24 && chunks.length < 7) {
+      chunks.push(current);
+      current = seg;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) chunks.push(current);
+
+  const finalChunks = chunks.length > 0 ? chunks.slice(0, 8) : [cleanedScript.slice(0, 220)];
+  const beats: Beat[] = finalChunks.map((narration, idx) => {
+    const words = narration.split(/\s+/).filter(Boolean).length;
+    const duration = Math.max(3, Math.min(12, Math.round(words / 2.5) || 4));
+    const hasCodeHint = /```|const |function |SELECT |npm |import |=>/i.test(narration);
+    const visualType: VisualType = hasCodeHint ? 'code' : idx % 2 === 0 ? 'ai' : 'palette';
+    const headline = narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 6).join(' ') || `Scene ${idx + 1}`;
+    const prompt = `Editorial vertical 9:16 visual illustrating: ${headline}. Crisp lighting, expressive composition, no embedded text.`;
+    return {
+      id: `beat-${Date.now()}-${idx}`,
+      duration,
+      narration,
+      visualType,
+      visualReason:
+        visualType === 'code'
+          ? 'Code card highlights the technical snippet referenced in this line.'
+          : visualType === 'palette'
+            ? 'Palette headline card creates clean pacing and emphasizes your wording.'
+            : 'Bespoke scene visual reinforces the spoken idea.',
+      imageStyle: 'cinematic',
+      prompt,
+      palette: normalizePalette(undefined, headline, idx),
+      codeSnippet: hasCodeHint ? narration.slice(0, 240) : '',
+      sfx: idx === 0 ? 'subdrop' : idx % 2 === 1 ? 'whoosh' : 'none',
+      imageUrl: visualType === 'ai' ? buildFluxImageUrl(prompt, 300 + idx * 19, pollinationsKey) : undefined,
+    };
+  });
+
+  const openingHook = finalChunks[0]?.split(/[.!?]/)[0]?.trim() || extractSubject(cleanedScript);
+  const vibe: MusicVibe =
+    angle === 'review' ? 'phonk' : angle === 'build' ? 'lofi' : 'synthwave';
+
+  return {
+    hooks: [
+      { tag: 'Your Opening Line', text: openingHook },
+      { tag: 'Curiosity Angle', text: `Wait until you hear how this plays out: ${openingHook}` },
+      { tag: 'Direct Takeaway', text: extractSubject(cleanedScript) },
+    ],
+    beats,
+    musicVibe: vibe,
+    metadata: {
+      title: extractSubject(cleanedScript).slice(0, 60),
+      caption: `${openingHook}\n\nWhat do you think about this take?`,
+      tags: '#shorts #reels #tiktok #storytelling #creator',
+    },
+  };
+}
+
+export async function generateProjectFromScript(
+  rawScript: string,
+  angle: ContentAngle,
+  pollinationsKey?: string,
+): Promise<Partial<StudioProject>> {
+  const cleaned = stripSubtitleTimestamps(rawScript);
+  if (!cleaned) {
+    throw new Error('Please paste or upload a non-empty script.');
+  }
+
+  try {
+    const res = await fetch('/api/ai/script-to-video', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scriptText: cleaned, angle }),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as RawAiPayload;
+      const normalized = normalizeAiPayload(data, angle, pollinationsKey);
+      if (normalized.beats && normalized.beats.length > 0) {
+        return normalized;
+      }
+    }
+  } catch {
+    // Fall back to local deterministic script splitter
+  }
+
+  return buildLocalScriptStoryboard(cleaned, angle, pollinationsKey);
+}
+

@@ -421,6 +421,9 @@ function drawWrappedTextLines(
   return lines.slice(0, 2);
 }
 
+const LOGICAL_WIDTH = 540;
+const LOGICAL_HEIGHT = 960;
+
 export function renderFrameToCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -431,48 +434,58 @@ export function renderFrameToCanvas(
   captionStyle: CaptionStyle,
   imageCache: Map<string, HTMLImageElement>,
 ): void {
+  const scaleX = width / LOGICAL_WIDTH;
+  const scaleY = height / LOGICAL_HEIGHT;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.scale(scaleX, scaleY);
+
+  const lWidth = LOGICAL_WIDTH;
+  const lHeight = LOGICAL_HEIGHT;
 
   if (beat.visualType === 'code') {
-    drawCodeCardVisual(ctx, width, height, beat.codeSnippet);
+    drawCodeCardVisual(ctx, lWidth, lHeight, beat.codeSnippet);
   } else if (beat.visualType === 'palette') {
-    drawPaletteCardVisual(ctx, width, height, beat, progress);
+    drawPaletteCardVisual(ctx, lWidth, lHeight, beat, progress);
   } else {
     const cachedImg = beat.imageUrl ? imageCache.get(beat.imageUrl) : undefined;
     if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
       const zoom = 1 + progress * 0.08;
       const imgAspect = cachedImg.naturalWidth / cachedImg.naturalHeight;
-      const canvasAspect = width / height;
+      const canvasAspect = lWidth / lHeight;
 
-      let drawW = width;
-      let drawH = height;
+      let drawW = lWidth;
+      let drawH = lHeight;
       if (imgAspect > canvasAspect) {
-        drawH = height * zoom;
+        drawH = lHeight * zoom;
         drawW = drawH * imgAspect;
       } else {
-        drawW = width * zoom;
+        drawW = lWidth * zoom;
         drawH = drawW / imgAspect;
       }
-      const dx = (width - drawW) / 2;
-      const dy = (height - drawH) / 2;
+      const dx = (lWidth - drawW) / 2;
+      const dy = (lHeight - drawH) / 2;
       ctx.drawImage(cachedImg, dx, dy, drawW, drawH);
 
-      const vignette = ctx.createLinearGradient(0, height * 0.45, 0, height);
+      const vignette = ctx.createLinearGradient(0, lHeight * 0.45, 0, lHeight);
       vignette.addColorStop(0, 'rgba(9, 9, 11, 0)');
       vignette.addColorStop(0.55, 'rgba(9, 9, 11, 0.55)');
       vignette.addColorStop(1, 'rgba(9, 9, 11, 0.92)');
       ctx.fillStyle = vignette;
-      ctx.fillRect(0, 0, width, height);
+      ctx.fillRect(0, 0, lWidth, lHeight);
     } else {
-      drawProceduralFallbackVisual(ctx, width, height, progress);
+      drawProceduralFallbackVisual(ctx, lWidth, lHeight, progress);
     }
   }
 
   // Top progress bar (6px, #6366f1)
   ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.fillRect(0, 0, width, 6);
+  ctx.fillRect(0, 0, lWidth, 6);
   ctx.fillStyle = '#6366f1';
-  ctx.fillRect(0, 0, Math.max(0, Math.min(1, totalProgress)) * width, 6);
+  ctx.fillRect(0, 0, Math.max(0, Math.min(1, totalProgress)) * lWidth, 6);
 
   // mukty_codes watermark pill
   const watermarkText = 'mukty_codes';
@@ -491,7 +504,7 @@ export function renderFrameToCanvas(
   ctx.fillText(watermarkText, 20 + pillW / 2, 37);
   ctx.restore();
 
-  // Dynamic 4-word chunked captions at y = height - 210
+  // Dynamic 4-word chunked captions at y = lHeight - 210
   if (captionStyle !== 'none') {
     const chunk = getCaptionChunk(beat.narration, progress);
     if (chunk) {
@@ -499,15 +512,15 @@ export function renderFrameToCanvas(
       ctx.font = '800 32px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const lines = drawWrappedTextLines(ctx, chunk, width - 72);
-      const baseY = height - 210;
+      const lines = drawWrappedTextLines(ctx, chunk, lWidth - 72);
+      const baseY = lHeight - 210;
 
       if (captionStyle === 'box') {
         const lineHeight = 42;
         const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width));
-        const boxW = Math.min(width - 44, maxLineW + 38);
+        const boxW = Math.min(lWidth - 44, maxLineW + 38);
         const boxH = lines.length * lineHeight + 22;
-        const boxX = (width - boxW) / 2;
+        const boxX = (lWidth - boxW) / 2;
         const boxY = baseY - boxH / 2;
 
         drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 12);
@@ -517,7 +530,7 @@ export function renderFrameToCanvas(
         ctx.fillStyle = '#ffffff';
         lines.forEach((line, i) => {
           const ly = boxY + 11 + lineHeight * i + lineHeight / 2;
-          ctx.fillText(line, width / 2, ly);
+          ctx.fillText(line, lWidth / 2, ly);
         });
       } else {
         const lineHeight = 40;
@@ -529,11 +542,13 @@ export function renderFrameToCanvas(
 
         lines.forEach((line, i) => {
           const ly = startY + i * lineHeight;
-          ctx.strokeText(line, width / 2, ly);
-          ctx.fillText(line, width / 2, ly);
+          ctx.strokeText(line, lWidth / 2, ly);
+          ctx.fillText(line, lWidth / 2, ly);
         });
       }
       ctx.restore();
     }
   }
+
+  ctx.restore();
 }

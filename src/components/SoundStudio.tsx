@@ -351,18 +351,18 @@ export function SoundStudio({
       />
 
       {/* AI Audio Director Recommendation Banner */}
-      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5 max-w-xl">
-            <div className="flex items-center gap-2 text-xs font-medium text-indigo-400">
-              <Sparkles className="w-3.5 h-3.5" />
+      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-4 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start justify-between gap-4">
+          <div className="space-y-1.5 max-w-xl min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-indigo-400">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span>AI Audio Director</span>
               <span aria-hidden="true" className="text-zinc-600">·</span>
               <span className="font-mono text-zinc-400">
                 {project.recommendation.voiceRate.toFixed(2)}x pace
               </span>
             </div>
-            <h3 className="text-base font-semibold text-zinc-100">
+            <h3 className="text-base font-semibold text-zinc-100 break-words">
               Recommended query: &ldquo;{project.recommendation.recommendedSearch}&rdquo;
             </h3>
             <p className="text-sm text-zinc-400 leading-relaxed">
@@ -390,12 +390,12 @@ export function SoundStudio({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={() => void handleRefreshRecommendation()}
               disabled={recommending}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${recommending ? 'animate-spin' : ''}`} />
               Re-analyze
@@ -403,7 +403,7 @@ export function SoundStudio({
             <button
               type="button"
               onClick={handleApplyFullAudioPlan}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Search className="w-3.5 h-3.5" />
               Apply Full Sound Plan
@@ -413,8 +413,8 @@ export function SoundStudio({
       </section>
 
       {/* Music Search & Built-In Synth Grid */}
-      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">Background Music &amp; Synth Engine</h3>
             <p className="text-xs text-zinc-400 mt-0.5">
@@ -439,22 +439,22 @@ export function SoundStudio({
             e.preventDefault();
             void runMusicSearch(searchQuery);
           }}
-          className="flex gap-2"
+          className="flex flex-col sm:flex-row gap-2"
         >
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search beats (e.g. phonk, dark synthwave, lofi coding)..."
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 pl-9 pr-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 pl-9 pr-3 py-2 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
             />
           </div>
           <button
             type="submit"
             disabled={searching}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Music2 className="w-3.5 h-3.5" />}
             Search Beats
@@ -462,13 +462,13 @@ export function SoundStudio({
         </form>
 
         {/* Viral Presets */}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex sm:flex-wrap gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
           {VIRAL_PRESETS.map((preset) => (
             <button
               key={preset.label}
               type="button"
               onClick={() => void runMusicSearch(preset.query)}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[36px] sm:min-h-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 searchQuery.toLowerCase() === preset.query.toLowerCase()
                   ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-300'
                   : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
@@ -523,19 +523,19 @@ export function SoundStudio({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => handleTogglePreview(track)}
                       aria-label={isPreviewing ? 'Pause preview' : 'Play preview'}
-                      className="w-8 h-8 rounded-lg border border-zinc-800 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer"
+                      className="w-10 h-10 sm:w-8 sm:h-8 rounded-lg border border-zinc-800 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer"
                     >
                       {isPreviewing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSelectTrack(track)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`min-h-[40px] sm:min-h-0 inline-flex items-center gap-1 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         isSelected
                           ? 'bg-indigo-600 text-white'
                           : 'border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
@@ -544,10 +544,13 @@ export function SoundStudio({
                       {isSelected ? (
                         <>
                           <Check className="w-3.5 h-3.5" />
-                          Selected
+                          <span className="hidden sm:inline">Selected</span>
                         </>
                       ) : (
-                        'Use Track'
+                        <>
+                          <span className="sm:hidden">Use</span>
+                          <span className="hidden sm:inline">Use Track</span>
+                        </>
                       )}
                     </button>
                   </div>
@@ -558,38 +561,40 @@ export function SoundStudio({
         )}
 
         {/* Fallback Procedural Synth Vibe Selector */}
-        <div className="pt-3 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="pt-3 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 min-w-0">
             <span className="text-xs font-medium text-zinc-400 mr-1">
               Built-in Synth Vibe:
             </span>
-            {([
-              { id: 'phonk', label: 'Phonk · 128 BPM' },
-              { id: 'synthwave', label: 'Synthwave · 114 BPM' },
-              { id: 'lofi', label: 'Lo-Fi · 88 BPM' },
-            ] as const).map((vibe) => {
-              const active = !project.selectedTrack && project.musicVibe === vibe.id;
-              return (
-                <button
-                  key={vibe.id}
-                  type="button"
-                  onClick={() => handleSelectSynthVibe(vibe.id)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
-                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {vibe.label}
-                </button>
-              );
-            })}
+            <div className="flex sm:flex-wrap gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+              {([
+                { id: 'phonk', label: 'Phonk · 128 BPM' },
+                { id: 'synthwave', label: 'Synthwave · 114 BPM' },
+                { id: 'lofi', label: 'Lo-Fi · 88 BPM' },
+              ] as const).map((vibe) => {
+                const active = !project.selectedTrack && project.musicVibe === vibe.id;
+                return (
+                  <button
+                    key={vibe.id}
+                    type="button"
+                    onClick={() => handleSelectSynthVibe(vibe.id)}
+                    className={`min-h-[38px] sm:min-h-0 rounded-lg border px-3 py-1.5 text-xs font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {vibe.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <button
             type="button"
             onClick={handleToggleSynthAudition}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer whitespace-nowrap shrink-0 w-full sm:w-auto"
           >
             {auditioningSynth ? <Square className="w-3 h-3 text-rose-400" /> : <AudioWaveform className="w-3.5 h-3.5 text-emerald-400" />}
             {auditioningSynth ? 'Stop Synth' : 'Test Synth Beat'}
@@ -598,7 +603,7 @@ export function SoundStudio({
       </section>
 
       {/* AI Voiceover & Mic Narration */}
-      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-5 space-y-4">
+      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">AI Voiceover &amp; Mic Narration</h3>
@@ -638,7 +643,7 @@ export function SoundStudio({
                   }))
                 }
                 aria-label="Decrease music volume"
-                className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                className="w-9 h-9 sm:w-7 sm:h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer flex items-center justify-center shrink-0"
               >
                 -
               </button>
@@ -654,7 +659,7 @@ export function SoundStudio({
                     musicVolume: Number(e.target.value),
                   }))
                 }
-                className="flex-1 accent-indigo-500 cursor-pointer"
+                className="flex-1 min-w-0 accent-indigo-500 cursor-pointer"
               />
               <button
                 type="button"
@@ -665,7 +670,7 @@ export function SoundStudio({
                   }))
                 }
                 aria-label="Increase music volume"
-                className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                className="w-9 h-9 sm:w-7 sm:h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer flex items-center justify-center shrink-0"
               >
                 +
               </button>
@@ -673,11 +678,11 @@ export function SoundStudio({
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-xs gap-2">
               <span className="font-medium text-zinc-300">
                 Duck Music Level {project.autoDuck ? '(During Voice)' : '(Disabled)'}
               </span>
-              <span className="font-mono text-indigo-400">
+              <span className="font-mono text-indigo-400 shrink-0">
                 {project.duckLevel ?? 25}%
               </span>
             </div>
@@ -692,7 +697,7 @@ export function SoundStudio({
                   }))
                 }
                 aria-label="Reduce ducked music level"
-                className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer disabled:opacity-40"
+                className="w-9 h-9 sm:w-7 sm:h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer disabled:opacity-40 flex items-center justify-center shrink-0"
               >
                 -
               </button>
@@ -709,7 +714,7 @@ export function SoundStudio({
                     duckLevel: Number(e.target.value),
                   }))
                 }
-                className="flex-1 accent-indigo-500 cursor-pointer disabled:opacity-40"
+                className="flex-1 min-w-0 accent-indigo-500 cursor-pointer disabled:opacity-40"
               />
               <button
                 type="button"
@@ -721,7 +726,7 @@ export function SoundStudio({
                   }))
                 }
                 aria-label="Increase ducked music level"
-                className="w-7 h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer disabled:opacity-40"
+                className="w-9 h-9 sm:w-7 sm:h-7 rounded border border-zinc-800 bg-zinc-900 text-xs font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer disabled:opacity-40 flex items-center justify-center shrink-0"
               >
                 +
               </button>
@@ -732,12 +737,12 @@ export function SoundStudio({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {/* Gemini Voiceover */}
           <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <span className="text-xs font-medium text-zinc-300">Gemini Studio Voice</span>
               <select
                 value={geminiVoice}
                 onChange={(e) => setGeminiVoice(e.target.value)}
-                className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                className="w-full sm:w-auto min-h-[38px] sm:min-h-0 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-sm sm:text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
               >
                 {GEMINI_VOICES.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -750,7 +755,7 @@ export function SoundStudio({
               type="button"
               onClick={() => void handleGenerateGeminiVoice()}
               disabled={generatingGeminiVo}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors cursor-pointer disabled:opacity-50"
+              className="w-full min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors cursor-pointer disabled:opacity-50"
             >
               {generatingGeminiVo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
               Generate Gemini AI Voice
@@ -759,12 +764,12 @@ export function SoundStudio({
 
           {/* Hugging Face TTS Option */}
           <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <span className="text-xs font-medium text-zinc-300">Hugging Face TTS</span>
               <select
                 value={hfModel}
                 onChange={(e) => setHfModel(e.target.value)}
-                className="max-w-44 truncate rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                className="w-full sm:max-w-44 min-h-[38px] sm:min-h-0 truncate rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-sm sm:text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
               >
                 {HF_MODELS.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -777,7 +782,7 @@ export function SoundStudio({
               type="button"
               onClick={() => void handleGenerateHfVoice()}
               disabled={generatingHfVo}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
+              className="w-full min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
             >
               {generatingHfVo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Volume2 className="w-3.5 h-3.5" />}
               Generate HF AI Voice
@@ -786,12 +791,12 @@ export function SoundStudio({
         </div>
 
         {/* Mic Recorder + Speech Fallback */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 pt-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => void handleToggleMicRecording()}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 recording
                   ? 'bg-rose-600 text-white hover:bg-rose-500'
                   : 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
@@ -805,7 +810,7 @@ export function SoundStudio({
               type="button"
               onClick={() => void handleTranscribeVoiceover()}
               disabled={transcribing || (!lastRecordedBlobRef.current && !voiceoverUrl)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
+              className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
             >
               {transcribing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-400" />}
               Sync Mic to Script
@@ -817,7 +822,7 @@ export function SoundStudio({
               type="checkbox"
               checked={useBrowserSpeech}
               onChange={(e) => onToggleBrowserSpeech(e.target.checked)}
-              className="rounded border-zinc-700 bg-zinc-900 text-indigo-500 focus:ring-indigo-500"
+              className="w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-indigo-500 focus:ring-indigo-500"
             />
             Browser speech fallback (when no audio take)
           </label>
@@ -828,8 +833,8 @@ export function SoundStudio({
         )}
 
         {voiceoverUrl && (
-          <div className="flex items-center gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
-            <audio controls src={voiceoverUrl} className="h-8 flex-1" />
+          <div className="flex items-center gap-2 sm:gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+            <audio controls src={voiceoverUrl} className="h-9 flex-1 min-w-0" />
             <button
               type="button"
               onClick={() => {
@@ -838,7 +843,7 @@ export function SoundStudio({
                 setVoStatus('Voiceover removed.');
               }}
               aria-label="Remove voiceover"
-              className="p-2 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 transition-colors cursor-pointer"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 transition-colors cursor-pointer shrink-0"
             >
               <Trash2 className="w-4 h-4" />
             </button>

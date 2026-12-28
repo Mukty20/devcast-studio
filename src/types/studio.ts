@@ -24,7 +24,15 @@ export type CaptionStyle = 'pop' | 'box' | 'none';
 
 export type ContentAngle = 'build' | 'breakdown' | 'review';
 
-export type StudioStep = 'idea' | 'scenes' | 'sound' | 'publish';
+export type StudioStep = 'idea' | 'scenes' | 'sound' | 'publish' | 'schedule';
+
+export type ExportQuality = '720p' | '1080p' | '4k';
+
+export type ExportFps = 30 | 60;
+
+export type SchedulePlatform = 'YouTube Shorts' | 'TikTok' | 'Instagram Reels' | 'All Platforms';
+
+export type ScheduleStatus = 'scheduled' | 'posted' | 'draft';
 
 export type GeminiVoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
@@ -112,4 +120,19 @@ export interface GrowthLogEntry {
   views: number;
   retentionPct: number;
   notes: string;
+}
+
+export interface ScheduledPost {
+  id: string;
+  title: string;
+  caption: string;
+  tags: string;
+  platform: SchedulePlatform;
+  scheduledAt: string;
+  status: ScheduleStatus;
+  quality: ExportQuality;
+  durationSec: number;
+  webhookUrl?: string;
+  notes?: string;
+  projectSnapshot?: StudioProject;
 }

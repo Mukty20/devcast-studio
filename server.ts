@@ -147,6 +147,75 @@ async function generateStructuredJson(
   throw lastErr;
 }
 
+function stripSubtitleTimestampsServer(raw: string): string {
+  return raw
+    .replace(/^\uFEFF/, "")
+    .replace(/^WEBVTT.*$/gim, "")
+    .replace(/^NOTE\s.*$/gim, "")
+    .replace(/^\d+\s*$/gm, "")
+    .replace(/\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}[^\n]*/g, "")
+    .replace(/\d{1,2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}[,.]\d{3}[^\n]*/g, "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function generateStructuredJsonViaInteractions(
+  input: string,
+  systemInstruction: string,
+  schema: Record<string, unknown>,
+): Promise<unknown> {
+  const models = ["gemini-helium", "gemini-3.5-flash-lite"];
+  let lastErr: unknown;
+  for (const model of models) {
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        input,
+        system_instruction: systemInstruction,
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema,
+        },
+      });
+      let rawText = (typeof interaction.output_text === "string" ? interaction.output_text : "").trim();
+      if (!rawText && Array.isArray(interaction.steps)) {
+        for (let i = interaction.steps.length - 1; i >= 0; i--) {
+          const step = interaction.steps[i];
+          if (step && "content" in step && Array.isArray(step.content)) {
+            const textPart = step.content
+              .slice()
+              .reverse()
+              .find((c) => c && typeof c === "object" && "type" in c && c.type === "text" && "text" in c && typeof c.text === "string");
+            if (textPart && "text" in textPart && typeof textPart.text === "string") {
+              rawText = textPart.text.trim();
+              break;
+            }
+          }
+        }
+      }
+      if (!rawText) throw new Error("Empty JSON output from interactions model.");
+      return JSON.parse(rawText);
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : "";
+      const transient =
+        msg.includes("503") ||
+        msg.includes("UNAVAILABLE") ||
+        msg.includes("overloaded") ||
+        msg.includes("high demand") ||
+        msg.includes("429") ||
+        msg.includes("404") ||
+        msg.includes("not found");
+      if (!transient) break;
+    }
+  }
+  throw lastErr;
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "15mb" }));
@@ -350,6 +419,169 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
         required: ["hooks", "beats", "musicVibe", "audioRecommendation", "metadata"],
       });
 
+      res.json(parsed);
+    } catch (err) {
+      const { status, message } = getApiErrorStatus(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/ai/script-to-video", async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: "GEMINI_API_KEY is not configured on the server." });
+        return;
+      }
+
+      const rawScript = typeof req.body?.scriptText === "string" ? req.body.scriptText : "";
+      const angle = typeof req.body?.angle === "string" ? req.body.angle : "breakdown";
+      const cleanedScript = stripSubtitleTimestampsServer(rawScript);
+
+      if (!cleanedScript || cleanedScript.length < 10) {
+        res.status(400).json({ error: "Please paste or upload a script with at least a sentence." });
+        return;
+      }
+
+      const systemInstruction =
+        "You are an expert short-form video director and editor. Your job is to transform the user's OWN provided script into a crisp, high-retention 9:16 vertical storyboard while strictly preserving the user's wording, meaning, and facts.";
+
+      const input = `Transform this user-provided script (angle: ${angle}) into a ready-to-render 9:16 vertical video plan.
+
+CRITICAL SCRIPT FIDELITY RULES:
+- Preserve the user's actual spoken words and order! Split the script naturally into 3 to 8 timed scenes at sentence or idea boundaries. Do NOT rewrite their message into generic marketing fluff.
+- Estimate each scene's duration realistically at ~2.6 words per second (between 3 and 12 seconds).
+- For each beat:
+  - visualType: choose "ai" for vivid imagery, "palette" for editorial headline/stat/quote cards that give breathing room, or "code" ONLY if the scene explicitly discusses code, terminal commands, SQL, APIs, or formulas.
+  - visualReason: 1 short sentence explaining why this visual fits that exact line of the script.
+  - imageStyle: pick the best matching style from: "freeform", "photorealistic", "cinematic", "anime", "3d", "illustration", "watercolor", "minimal", "oil-painting", "comic", "pixel", "cyberpunk".
+  - prompt: detailed vertical 9:16 visual prompt matching the line (subject, lighting, color mood, composition). No embedded text inside images.
+  - palette: cohesive 4-hex-color palette ({ moodName, colors: ["#hex1","#hex2","#hex3","#hex4"], headline: 3-7 word focal takeaway from that line }).
+  - codeSnippet: 4-9 clean readable lines if visualType is "code", otherwise "".
+  - sfx: "none", "subdrop", "whoosh", or "keystroke".
+- hooks: provide 3 strong opening hook options inspired directly by the script's core thesis (including the script's own opening line as one option if sharp).
+- musicVibe: "phonk", "synthwave", or "lofi".
+- audioRecommendation: match music search query, voice choice ("Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr"), voicePersona, voiceRate (0.92-1.15), suggestedDuckLevel (14-32), and sfxTip to the script's tone.
+- metadata: craft a strong title (<62 chars), 3 titleOptions, ready-to-post caption, 3 captionOptions ({ label, text }), pinnedComment, and 5-7 relevant hashtags.
+
+User Script:
+"""
+${cleanedScript.slice(0, 10000)}
+"""`;
+
+      const schema: Record<string, unknown> = {
+        type: "object",
+        properties: {
+          hooks: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                tag: { type: "string" },
+                text: { type: "string" },
+              },
+              required: ["tag", "text"],
+            },
+          },
+          beats: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                duration: { type: "number" },
+                narration: { type: "string" },
+                visualType: { type: "string" },
+                visualReason: { type: "string" },
+                imageStyle: { type: "string" },
+                prompt: { type: "string" },
+                palette: {
+                  type: "object",
+                  properties: {
+                    moodName: { type: "string" },
+                    colors: {
+                      type: "array",
+                      items: { type: "string" },
+                    },
+                    headline: { type: "string" },
+                  },
+                  required: ["moodName", "colors", "headline"],
+                },
+                codeSnippet: { type: "string" },
+                sfx: { type: "string" },
+              },
+              required: [
+                "duration",
+                "narration",
+                "visualType",
+                "visualReason",
+                "imageStyle",
+                "prompt",
+                "palette",
+                "codeSnippet",
+                "sfx",
+              ],
+            },
+          },
+          musicVibe: { type: "string" },
+          audioRecommendation: {
+            type: "object",
+            properties: {
+              recommendedSearch: { type: "string" },
+              vibeReason: { type: "string" },
+              recommendedVoice: { type: "string" },
+              voicePersona: { type: "string" },
+              voiceRate: { type: "number" },
+              recommendedMusicVibe: { type: "string" },
+              suggestedDuckLevel: { type: "number" },
+              sfxTip: { type: "string" },
+            },
+            required: [
+              "recommendedSearch",
+              "vibeReason",
+              "recommendedVoice",
+              "voicePersona",
+              "voiceRate",
+              "recommendedMusicVibe",
+              "suggestedDuckLevel",
+              "sfxTip",
+            ],
+          },
+          metadata: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              titleOptions: {
+                type: "array",
+                items: { type: "string" },
+              },
+              caption: { type: "string" },
+              captionOptions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" },
+                    text: { type: "string" },
+                  },
+                  required: ["label", "text"],
+                },
+              },
+              pinnedComment: { type: "string" },
+              tags: { type: "string" },
+            },
+            required: [
+              "title",
+              "titleOptions",
+              "caption",
+              "captionOptions",
+              "pinnedComment",
+              "tags",
+            ],
+          },
+        },
+        required: ["hooks", "beats", "musicVibe", "audioRecommendation", "metadata"],
+      };
+
+      const parsed = await generateStructuredJsonViaInteractions(input, systemInstruction, schema);
       res.json(parsed);
     } catch (err) {
       const { status, message } = getApiErrorStatus(err);
@@ -812,8 +1044,8 @@ Technical requirements:
     const encodedPrompt = encodeURIComponent(fullPrompt.slice(0, 650));
     const negQuery = negativePrompt ? `&negative_prompt=${encodeURIComponent(negativePrompt.slice(0, 160))}` : "";
     const url = apiKey
-      ? `https://gen.pollinations.ai/image/${encodedPrompt}?width=540&height=960&seed=${seed}&model=flux&nologo=true${negQuery}&key=${encodeURIComponent(apiKey)}`
-      : `https://image.pollinations.ai/prompt/${encodedPrompt}?width=540&height=960&seed=${seed}&nologo=true${negQuery}`;
+      ? `https://gen.pollinations.ai/image/${encodedPrompt}?width=1080&height=1920&seed=${seed}&model=flux&nologo=true${negQuery}&key=${encodeURIComponent(apiKey)}`
+      : `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1080&height=1920&seed=${seed}&nologo=true${negQuery}`;
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 25000);
@@ -1059,8 +1291,36 @@ Technical requirements:
 
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: null,
+      },
       appType: "spa",
+    });
+    app.get("/@vite/client", async (_req: Request, res: Response, next) => {
+      try {
+        const transformed = await vite.transformRequest("/@vite/client");
+        if (!transformed?.code) {
+          next();
+          return;
+        }
+        const safeCode = transformed.code
+          .replace(
+            'console.debug("[vite] connecting...");',
+            '/* [vite] HMR WebSocket disabled in preview proxy */',
+          )
+          .replace(
+            "transport.connect(createHMRHandler(handleMessage));",
+            "/* HMR disabled: skip WebSocket connect */",
+          );
+        res.setHeader("Content-Type", "application/javascript");
+        res.setHeader("Cache-Control", "no-store");
+        res.send(safeCode);
+      } catch {
+        next();
+      }
     });
     app.use(vite.middlewares);
   } else {
