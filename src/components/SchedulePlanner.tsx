@@ -394,7 +394,7 @@ export function SchedulePlanner({
           <button
             type="button"
             onClick={() => void handleToggleNotifications()}
-            className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`w-full sm:w-auto min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               notifEnabled
                 ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
                 : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
@@ -444,23 +444,23 @@ export function SchedulePlanner({
             </select>
           </label>
 
-          <label className="space-y-1">
+          <label className="space-y-1 min-w-0">
             <span className="block text-xs font-medium text-zinc-300">Publish Date</span>
             <input
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-w-0 max-w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
             />
           </label>
 
-          <label className="space-y-1">
+          <label className="space-y-1 min-w-0">
             <span className="block text-xs font-medium text-zinc-300">Publish Time</span>
             <input
               type="time"
               value={time}
               onChange={(e) => setTime(e.target.value)}
-              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-w-0 max-w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
             />
           </label>
 
@@ -548,7 +548,7 @@ export function SchedulePlanner({
       <section className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <h2 className="text-sm font-semibold text-zinc-200">Content Queue</h2>
-          <div className="grid grid-cols-4 sm:flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+          <div className="grid grid-cols-2 sm:flex items-center gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 w-full sm:w-auto">
             {([
               { id: 'upcoming', label: `Upcoming (${counts.upcoming})` },
               { id: 'draft', label: `Drafts (${counts.draft})` },
@@ -559,7 +559,7 @@ export function SchedulePlanner({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilter(tab.id)}
-                className={`min-h-[34px] sm:min-h-0 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[38px] sm:min-h-0 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   filter === tab.id
                     ? 'bg-indigo-600 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -648,58 +648,58 @@ export function SchedulePlanner({
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-800/70">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 pt-2 border-t border-zinc-800/70">
                     {post.status !== 'posted' ? (
                       <button
                         type="button"
                         onClick={() => handleSetStatus(post.id, 'posted')}
-                        className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Mark Posted
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Mark Posted</span>
                       </button>
                     ) : (
                       <button
                         type="button"
                         onClick={() => handleSetStatus(post.id, 'scheduled')}
-                        className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        Move to Upcoming
+                        <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                        <span>Move Up</span>
                       </button>
                     )}
 
                     <button
                       type="button"
                       onClick={() => downloadIcsReminder(post)}
-                      className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                      className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
                     >
-                      <Calendar className="w-3.5 h-3.5" />
-                      Reminder (.ics)
+                      <Calendar className="w-3.5 h-3.5 shrink-0" />
+                      <span>Reminder (.ics)</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => void handleDispatchPostWebhook(post)}
                       disabled={isSending}
-                      className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                      className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
                     >
                       {isSending ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       ) : (
-                        <Send className="w-3.5 h-3.5" />
+                        <Send className="w-3.5 h-3.5 shrink-0" />
                       )}
-                      Send Webhook
+                      <span>Send Webhook</span>
                     </button>
 
                     {post.projectSnapshot && (
                       <button
                         type="button"
                         onClick={() => onLoadSnapshot(post.projectSnapshot!)}
-                        className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 cursor-pointer"
+                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 cursor-pointer"
                       >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                        Load in Editor
+                        <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                        <span>Load in Editor</span>
                       </button>
                     )}
                   </div>

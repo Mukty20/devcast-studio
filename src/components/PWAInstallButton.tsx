@@ -41,7 +41,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
 
       {showGuide && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
           onClick={() => setShowGuide(false)}
         >
           <div

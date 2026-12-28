@@ -3,6 +3,9 @@ import express from "express";
 import type { Request, Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import crypto from "node:crypto";
+import { execFile } from "node:child_process";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
@@ -115,50 +118,45 @@ function getApiErrorStatus(err: unknown): { status: number; message: string } {
   return { status: 500, message: msg };
 }
 
-async function generateStructuredJson(
-  contents: string,
-  responseSchema: Record<string, unknown>,
-): Promise<unknown> {
-  const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
-  let lastErr: unknown;
-  for (const model of models) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema,
-        },
-      });
-      return JSON.parse((response.text ?? "{}").trim());
-    } catch (err) {
-      lastErr = err;
-      const msg = err instanceof Error ? err.message : "";
-      const transient =
-        msg.includes("503") ||
-        msg.includes("UNAVAILABLE") ||
-        msg.includes("overloaded") ||
-        msg.includes("high demand") ||
-        msg.includes("429");
-      if (!transient) break;
+function toLowerJsonSchema(node: unknown): Record<string, unknown> {
+  if (!node || typeof node !== "object") return {};
+  const src = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (k === "type" && typeof v === "string") {
+      out.type = v.toLowerCase();
+    } else if (k === "properties" && v && typeof v === "object") {
+      const props: Record<string, unknown> = {};
+      for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+        props[pk] = toLowerJsonSchema(pv);
+      }
+      out.properties = props;
+    } else if (k === "items" && v && typeof v === "object") {
+      out.items = toLowerJsonSchema(v);
+    } else {
+      out[k] = v;
     }
   }
-  throw lastErr;
+  return out;
 }
 
-function stripSubtitleTimestampsServer(raw: string): string {
-  return raw
-    .replace(/^\uFEFF/, "")
-    .replace(/^WEBVTT.*$/gim, "")
-    .replace(/^NOTE\s.*$/gim, "")
-    .replace(/^\d+\s*$/gm, "")
-    .replace(/\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}[^\n]*/g, "")
-    .replace(/\d{1,2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}[,.]\d{3}[^\n]*/g, "")
-    .replace(/<[^>]+>/g, "")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      const id = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      promise.finally(() => clearTimeout(id)).catch(() => undefined);
+    }),
+  ]);
+}
+
+function parseJsonResponse(rawText: string): unknown {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
     .trim();
+  if (!cleaned) throw new Error("Empty JSON output from model.");
+  return JSON.parse(cleaned);
 }
 
 async function generateStructuredJsonViaInteractions(
@@ -166,21 +164,30 @@ async function generateStructuredJsonViaInteractions(
   systemInstruction: string,
   schema: Record<string, unknown>,
 ): Promise<unknown> {
-  const models = ["gemini-helium", "gemini-3.5-flash-lite"];
+  const normalizedSchema = toLowerJsonSchema(schema);
+  const attempts: Array<{ model: string; thinkingLevel: "minimal" | "low"; timeoutMs: number }> = [
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "minimal", timeoutMs: 22000 },
+    { model: "gemini-helium", thinkingLevel: "minimal", timeoutMs: 35000 },
+  ];
   let lastErr: unknown;
-  for (const model of models) {
+  for (const { model, thinkingLevel, timeoutMs } of attempts) {
     try {
-      const interaction = await ai.interactions.create({
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model,
+          input,
+          system_instruction: systemInstruction,
+          store: false,
+          generation_config: { thinking_level: thinkingLevel },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: normalizedSchema,
+          },
+        }),
+        timeoutMs,
         model,
-        input,
-        system_instruction: systemInstruction,
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema,
-        },
-      });
+      );
       let rawText = (typeof interaction.output_text === "string" ? interaction.output_text : "").trim();
       if (!rawText && Array.isArray(interaction.steps)) {
         for (let i = interaction.steps.length - 1; i >= 0; i--) {
@@ -197,27 +204,100 @@ async function generateStructuredJsonViaInteractions(
           }
         }
       }
-      if (!rawText) throw new Error("Empty JSON output from interactions model.");
-      return JSON.parse(rawText);
+      return parseJsonResponse(rawText);
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : "";
-      const transient =
+      const retryable =
+        msg.includes("timed out") ||
         msg.includes("503") ||
         msg.includes("UNAVAILABLE") ||
         msg.includes("overloaded") ||
         msg.includes("high demand") ||
         msg.includes("429") ||
         msg.includes("404") ||
-        msg.includes("not found");
-      if (!transient) break;
+        msg.includes("not found") ||
+        msg.includes("Empty JSON");
+      if (!retryable) break;
     }
   }
   throw lastErr;
 }
 
+async function generateStructuredJson(
+  contents: string,
+  responseSchema: Record<string, unknown>,
+): Promise<unknown> {
+  return generateStructuredJsonViaInteractions(
+    contents,
+    "You are an expert short-form video director, scriptwriter, art director, and audio supervisor. Return strictly valid JSON matching the requested schema.",
+    responseSchema,
+  );
+}
+
+function stripSubtitleTimestampsServer(raw: string): string {
+  return raw
+    .replace(/^\uFEFF/, "")
+    .replace(/^WEBVTT.*$/gim, "")
+    .replace(/^NOTE\s.*$/gim, "")
+    .replace(/^\d+\s*$/gm, "")
+    .replace(/\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}[^\n]*/g, "")
+    .replace(/\d{1,2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}[,.]\d{3}[^\n]*/g, "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function checkFfmpegAvailable(): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile("ffmpeg", ["-version"], { timeout: 5000 }, (err) => {
+      resolve(!err);
+    });
+  });
+}
+
 async function startServer() {
   const app = express();
+  const ffmpegAvailable = await checkFfmpegAvailable();
+  const mp4JobsDir = path.join(os.tmpdir(), "devcast-mp4-jobs");
+  fs.mkdirSync(mp4JobsDir, { recursive: true });
+
+  interface Mp4Job {
+    id: string;
+    inputPath: string;
+    outputPath: string;
+    bytes: number;
+    createdAt: number;
+    converting: boolean;
+  }
+  const mp4Jobs = new Map<string, Mp4Job>();
+  const MAX_MP4_UPLOAD_BYTES = 350 * 1024 * 1024;
+  const MP4_JOB_TTL_MS = 15 * 60 * 1000;
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  const cleanupMp4Job = (jobId: string) => {
+    const job = mp4Jobs.get(jobId);
+    if (!job) return;
+    mp4Jobs.delete(jobId);
+    for (const filePath of [job.inputPath, job.outputPath]) {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  };
+
+  setInterval(() => {
+    const cutoff = Date.now() - MP4_JOB_TTL_MS;
+    for (const [id, job] of mp4Jobs.entries()) {
+      if (job.createdAt < cutoff && !job.converting) {
+        cleanupMp4Job(id);
+      }
+    }
+  }, 5 * 60 * 1000).unref();
+
   app.use(express.json({ limit: "15mb" }));
 
   app.get("/api/health", (_req: Request, res: Response) => {
@@ -227,6 +307,138 @@ async function startServer() {
       hfConfigured: Boolean(process.env.HF_TOKEN),
       cloudflareConfigured: Boolean(process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN),
       pollinationsKeyConfigured: Boolean(process.env.POLLINATIONS_API_KEY),
+      ffmpegAvailable,
+    });
+  });
+
+  app.post("/api/video/convert-mp4/init", (_req: Request, res: Response) => {
+    if (!ffmpegAvailable) {
+      res.status(503).json({
+        error: "FFmpeg is not installed on this server. Install ffmpeg locally to enable universal phone MP4 conversion.",
+      });
+      return;
+    }
+    if (mp4Jobs.size >= 8) {
+      res.status(429).json({ error: "Too many video conversions running. Please try again in a moment." });
+      return;
+    }
+    const id = crypto.randomUUID();
+    const inputPath = path.join(mp4JobsDir, `${id}.input`);
+    const outputPath = path.join(mp4JobsDir, `${id}.mp4`);
+    mp4Jobs.set(id, {
+      id,
+      inputPath,
+      outputPath,
+      bytes: 0,
+      createdAt: Date.now(),
+      converting: false,
+    });
+    res.json({ jobId: id });
+  });
+
+  app.post(
+    "/api/video/convert-mp4/chunk/:jobId",
+    express.raw({ type: ["application/octet-stream", "video/*", "*/*"], limit: "12mb" }),
+    (req: Request, res: Response) => {
+      const jobId = String(req.params.jobId || "");
+      if (!UUID_RE.test(jobId)) {
+        res.status(400).json({ error: "Invalid conversion job ID." });
+        return;
+      }
+      const job = mp4Jobs.get(jobId);
+      if (!job || job.converting) {
+        res.status(404).json({ error: "Conversion session not found or already finishing." });
+        return;
+      }
+      const chunk = req.body;
+      if (!Buffer.isBuffer(chunk) || chunk.length === 0) {
+        res.status(400).json({ error: "Empty video chunk." });
+        return;
+      }
+      if (job.bytes + chunk.length > MAX_MP4_UPLOAD_BYTES) {
+        cleanupMp4Job(jobId);
+        res.status(413).json({ error: "Video exceeds maximum 350 MB conversion limit." });
+        return;
+      }
+      try {
+        fs.appendFileSync(job.inputPath, chunk);
+        job.bytes += chunk.length;
+        res.json({ ok: true, bytes: job.bytes });
+      } catch {
+        cleanupMp4Job(jobId);
+        res.status(500).json({ error: "Failed to buffer video data for conversion." });
+      }
+    },
+  );
+
+  app.post("/api/video/convert-mp4/finish/:jobId", (req: Request, res: Response) => {
+    const jobId = String(req.params.jobId || "");
+    if (!UUID_RE.test(jobId)) {
+      res.status(400).json({ error: "Invalid conversion job ID." });
+      return;
+    }
+    const job = mp4Jobs.get(jobId);
+    if (!job || job.converting) {
+      res.status(404).json({ error: "Conversion session not found or already finishing." });
+      return;
+    }
+    if (job.bytes === 0 || !fs.existsSync(job.inputPath)) {
+      cleanupMp4Job(jobId);
+      res.status(400).json({ error: "No video data received." });
+      return;
+    }
+
+    const rawQuality = typeof req.body?.quality === "string" ? req.body.quality : "1080p";
+    const quality = rawQuality === "4k" || rawQuality === "720p" ? rawQuality : "1080p";
+    const rawFps = Number(req.body?.fps);
+    const safeFps = rawFps === 60 ? 60 : 30;
+    const h264Level = quality === "4k" ? (safeFps === 60 ? "5.2" : "5.1") : "4.2";
+    const crf = quality === "4k" ? "23" : "21";
+
+    job.converting = true;
+    const args = [
+      "-y",
+      "-i", job.inputPath,
+      "-map", "0:v:0",
+      "-map", "0:a:0?",
+      "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+      "-c:v", "libx264",
+      "-preset", "veryfast",
+      "-crf", crf,
+      "-pix_fmt", "yuv420p",
+      "-profile:v", "high",
+      "-level:v", h264Level,
+      "-vsync", "cfr",
+      "-r", String(safeFps),
+      "-c:a", "aac",
+      "-b:a", "192k",
+      "-ar", "48000",
+      "-ac", "2",
+      "-movflags", "+faststart",
+      job.outputPath,
+    ];
+
+    execFile("ffmpeg", args, { timeout: 240_000, maxBuffer: 10 * 1024 * 1024 }, (err) => {
+      if (err || !fs.existsSync(job.outputPath)) {
+        console.error("FFmpeg MP4 conversion failed:", err?.message ?? "missing output");
+        cleanupMp4Job(jobId);
+        if (!res.headersSent) {
+          res.status(500).json({ error: "Could not convert video to universal MP4." });
+        }
+        return;
+      }
+
+      res.setHeader("Content-Type", "video/mp4");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="devcast-${quality}-${safeFps}fps.mp4"`,
+      );
+      res.sendFile(job.outputPath, (sendErr) => {
+        if (sendErr) {
+          console.error("Error streaming MP4:", sendErr.message);
+        }
+        cleanupMp4Job(jobId);
+      });
     });
   });
 
@@ -275,28 +487,32 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
    - Beat 5 (Close / CTA, 4-5s): Sharp final line + subtle comment/save trigger.
    - For each beat:
      - **narration**: 16-26 natural, conversational, punchy spoken words with strong rhythm and real depth.
-     - **visualType**: Intelligently choose the BEST fit for that beat from:
-       - "ai": Best when a bespoke photorealistic, cinematic, illustrated, 3D, watercolor, or editorial image makes the moment unforgettable.
-       - "palette": Best when a clean editorial color-palette / kinetic headline card provides breathing room, highlights a key stat/quote, or contrasts nicely between images.
-       - "code": ONLY when the user's topic genuinely involves code, terminal commands, APIs, SQL, or formulas! Otherwise use "ai" or "palette".
-     - **visualReason**: One crisp sentence explaining why this visual type & look fit the beat.
-     - **imageStyle**: Choose the single best style from: "freeform", "photorealistic", "cinematic", "anime", "3d", "illustration", "watercolor", "minimal", "oil-painting", "comic", "pixel", "cyberpunk". Vary style purposefully across beats OR keep a cohesive art direction that matches the topic (NOT always dark neon!).
-     - **prompt**: Detailed vertical 9:16 scene description (subject, lighting, color mood, composition, lens/medium) tailored precisely to the beat's subject and chosen imageStyle. No text inside the image.
-     - **palette**: Cohesive 4-hex-color mood palette matching the topic & beat ({ moodName: 2-3 words, colors: ["#hex1", "#hex2", "#hex3", "#hex4"], headline: crisp 3-7 word focal takeaway }). Vary brightness honestly—warm sunlit, pastel, earthy, vibrant, editorial light, or moody dark as fits the topic!
-     - **codeSnippet**: If visualType is "code", write 5-9 clean readable lines (max 42 chars per line). Otherwise return "".
-     - **sfx**: Choose from "none", "subdrop", "whoosh", "keystroke".
+     - **visualType**: Intelligently choose the BEST fit for that exact beat from:
+       - "ai": Best for storytelling, hooks, payoffs, concepts, objects, people, scenes, or any spoken line where a bespoke photorealistic, cinematic, illustrated, 3D, watercolor, or editorial image literally depicts or vividly visualizes what the narration is saying.
+       - "code": ONLY when the beat explicitly explains code, terminal commands, APIs, SQL, JSON, or technical formulas! Otherwise ALWAYS use "ai".
+     - **visualReason**: One crisp sentence explaining why this visual type & look fit this exact spoken line.
+     - **visualKeywords**: 2-4 concrete visual nouns or subjects from the line.
+     - **imageStyle**: Choose the single best style from: "freeform", "photorealistic", "cinematic", "anime", "3d", "illustration", "watercolor", "minimal", "oil-painting", "comic", "pixel", "cyberpunk". Maintain cohesive art direction across the video (NOT always dark neon!).
+     - **prompt**: Specific, concrete vertical 9:16 scene description literally depicting what the narration talks about (exact main subject, action/state, setting, lighting, color mood, lens/medium). Zero text inside the image, zero vague filler like "futuristic tech desk" unless the line is literally about a desk.
+     - **codeSnippet**: If visualType is "code", write 5-9 clean readable lines (max 42 chars per line) directly illustrating the concept. Otherwise return "".
+     - **transition**: Consistent editing transition entering this scene from: "cut", "crossfade", "zoom", "slide-left", "slide-up", "flash", "glitch". Keep a cohesive pacing rhythm (e.g., "zoom" on hook/payoff, "slide-left" or "crossfade" on sequence steps, "glitch" on code/bug cuts, "flash" on bold reveals).
+     - **sfx**: Pair cleanly with the transition & visual: "subdrop" for zoom/flash hooks, "whoosh" for slide/crossfade cuts, "keystroke" for code cards or glitch cuts, "none" for quiet breathing room.
 
 3. **musicVibe**: Best synth fallback from "phonk", "synthwave", "lofi".
 
-4. **audioRecommendation**: Deeply matched to the topic's emotion & pacing:
-   - **recommendedSearch**: Specific 2-4 word search query for real background tracks (e.g. "warm ambient piano storytelling", "upbeat modern electronic explainer", "drift phonk instrumental", "cinematic orchestral tension", "lofi chill beats").
-   - **vibeReason**: 1-2 sentences explaining why this tempo, instrumentation, and mood fit the script.
+4. **audioRecommendation**: Deeply matched to the topic's emotion, niche, and pacing:
+   - **genreLabel**: Short human label (e.g. "Warm Lo-Fi Chillhop", "Driving Dark Phonk", "Clean Tech Synthwave", "Soft Documentary Piano").
+   - **targetBpm**: Ideal tempo number between 72 and 145.
+   - **recommendedSearch**: Best 2-4 word search query for real background tracks.
+   - **trendingQueries**: Exactly 3 distinct trending/creator-friendly instrumental search terms tailored to this script's vibe.
+   - **creatorStyles**: 2-3 recognizable editing/music vibe references (e.g. "MKBHD clean synth pulse", "Fireship snappy verdict beat", "Vox curious documentary piano").
+   - **vibeReason**: 1-2 sentences explaining why this genre, tempo, and mood fit the script.
    - **recommendedVoice**: Best Gemini studio voice from: "Kore" (crisp studio), "Puck" (upbeat creator), "Charon" (deep authoritative), "Fenrir" (bold reviewer), "Zephyr" (calm documentary explainer).
-   - **voicePersona**: Expressive delivery direction for TTS (e.g. "Warm, curious documentary narrator building quiet intrigue").
+   - **voicePersona**: Expressive delivery direction for TTS.
    - **voiceRate**: Number between 0.92 and 1.15.
    - **recommendedMusicVibe**: "phonk", "synthwave", or "lofi".
    - **suggestedDuckLevel**: Number 14 to 32 (percentage volume for music while speaking).
-   - **sfxTip**: One practical sentence on where to place audio hits/pauses.
+   - **sfxTip**: One practical sentence on transition & SFX pacing.
 
 5. **metadata**: Strong, scroll-stopping publishing copy:
    - **title**: Best primary title (under 62 chars, curiosity + specificity, no ALL CAPS spam).
@@ -329,21 +545,11 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
                 narration: { type: Type.STRING },
                 visualType: { type: Type.STRING },
                 visualReason: { type: Type.STRING },
+                visualKeywords: { type: Type.STRING },
                 imageStyle: { type: Type.STRING },
                 prompt: { type: Type.STRING },
-                palette: {
-                  type: Type.OBJECT,
-                  properties: {
-                    moodName: { type: Type.STRING },
-                    colors: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    headline: { type: Type.STRING },
-                  },
-                  required: ["moodName", "colors", "headline"],
-                },
                 codeSnippet: { type: Type.STRING },
+                transition: { type: Type.STRING },
                 sfx: { type: Type.STRING },
               },
               required: [
@@ -351,10 +557,11 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
                 "narration",
                 "visualType",
                 "visualReason",
+                "visualKeywords",
                 "imageStyle",
                 "prompt",
-                "palette",
                 "codeSnippet",
+                "transition",
                 "sfx",
               ],
             },
@@ -363,7 +570,17 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
           audioRecommendation: {
             type: Type.OBJECT,
             properties: {
+              genreLabel: { type: Type.STRING },
+              targetBpm: { type: Type.NUMBER },
               recommendedSearch: { type: Type.STRING },
+              trendingQueries: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              creatorStyles: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
               vibeReason: { type: Type.STRING },
               recommendedVoice: { type: Type.STRING },
               voicePersona: { type: Type.STRING },
@@ -373,7 +590,11 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
               sfxTip: { type: Type.STRING },
             },
             required: [
+              "genreLabel",
+              "targetBpm",
               "recommendedSearch",
+              "trendingQueries",
+              "creatorStyles",
               "vibeReason",
               "recommendedVoice",
               "voicePersona",
@@ -451,16 +672,17 @@ CRITICAL SCRIPT FIDELITY RULES:
 - Preserve the user's actual spoken words and order! Split the script naturally into 3 to 8 timed scenes at sentence or idea boundaries. Do NOT rewrite their message into generic marketing fluff.
 - Estimate each scene's duration realistically at ~2.6 words per second (between 3 and 12 seconds).
 - For each beat:
-  - visualType: choose "ai" for vivid imagery, "palette" for editorial headline/stat/quote cards that give breathing room, or "code" ONLY if the scene explicitly discusses code, terminal commands, SQL, APIs, or formulas.
-  - visualReason: 1 short sentence explaining why this visual fits that exact line of the script.
-  - imageStyle: pick the best matching style from: "freeform", "photorealistic", "cinematic", "anime", "3d", "illustration", "watercolor", "minimal", "oil-painting", "comic", "pixel", "cyberpunk".
-  - prompt: detailed vertical 9:16 visual prompt matching the line (subject, lighting, color mood, composition). No embedded text inside images.
-  - palette: cohesive 4-hex-color palette ({ moodName, colors: ["#hex1","#hex2","#hex3","#hex4"], headline: 3-7 word focal takeaway from that line }).
-  - codeSnippet: 4-9 clean readable lines if visualType is "code", otherwise "".
-  - sfx: "none", "subdrop", "whoosh", or "keystroke".
+  - visualType: choose "code" ONLY if that exact line discusses code, terminal commands, SQL, JSON, APIs, or formulas; otherwise ALWAYS choose "ai" so every scene has a vivid image depicting what the narration says.
+  - visualReason: 1 short sentence explaining why this visual type fits that exact spoken line.
+  - visualKeywords: 2-4 concrete visual nouns/concepts from that line.
+  - imageStyle: pick the best cohesive style across the video from: "freeform", "photorealistic", "cinematic", "anime", "3d", "illustration", "watercolor", "minimal", "oil-painting", "comic", "pixel", "cyberpunk".
+  - prompt: highly specific vertical 9:16 visual prompt literally illustrating the exact subject, object, metaphor, or action in that line (lighting, color mood, lens/medium, framing). No embedded text inside images. Avoid generic filler like "dark developer desk" unless the line explicitly mentions it.
+  - codeSnippet: 4-9 clean readable lines directly illustrating the technical point if visualType is "code", otherwise "".
+  - transition: consistent editing transition entering this scene from: "cut", "crossfade", "zoom", "slide-left", "slide-up", "flash", "glitch". Keep cohesive pacing across scenes.
+  - sfx: match the transition & visual cleanly: "subdrop" for zoom/flash hits, "whoosh" for slide/crossfade cuts, "keystroke" for code/glitch scenes, "none" for calm holds.
 - hooks: provide 3 strong opening hook options inspired directly by the script's core thesis (including the script's own opening line as one option if sharp).
 - musicVibe: "phonk", "synthwave", or "lofi".
-- audioRecommendation: match music search query, voice choice ("Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr"), voicePersona, voiceRate (0.92-1.15), suggestedDuckLevel (14-32), and sfxTip to the script's tone.
+- audioRecommendation: return genreLabel, targetBpm (72-145), recommendedSearch, trendingQueries (3 distinct trending/creator-friendly instrumental search queries), creatorStyles (2-3 editing/music vibe references like "MKBHD clean tech synth" or "Calm lo-fi storytelling"), vibeReason, recommendedVoice ("Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr"), voicePersona, voiceRate (0.92-1.15), suggestedDuckLevel (14-32), and sfxTip.
 - metadata: craft a strong title (<62 chars), 3 titleOptions, ready-to-post caption, 3 captionOptions ({ label, text }), pinnedComment, and 5-7 relevant hashtags.
 
 User Script:
@@ -491,21 +713,11 @@ ${cleanedScript.slice(0, 10000)}
                 narration: { type: "string" },
                 visualType: { type: "string" },
                 visualReason: { type: "string" },
+                visualKeywords: { type: "string" },
                 imageStyle: { type: "string" },
                 prompt: { type: "string" },
-                palette: {
-                  type: "object",
-                  properties: {
-                    moodName: { type: "string" },
-                    colors: {
-                      type: "array",
-                      items: { type: "string" },
-                    },
-                    headline: { type: "string" },
-                  },
-                  required: ["moodName", "colors", "headline"],
-                },
                 codeSnippet: { type: "string" },
+                transition: { type: "string" },
                 sfx: { type: "string" },
               },
               required: [
@@ -513,10 +725,11 @@ ${cleanedScript.slice(0, 10000)}
                 "narration",
                 "visualType",
                 "visualReason",
+                "visualKeywords",
                 "imageStyle",
                 "prompt",
-                "palette",
                 "codeSnippet",
+                "transition",
                 "sfx",
               ],
             },
@@ -525,7 +738,17 @@ ${cleanedScript.slice(0, 10000)}
           audioRecommendation: {
             type: "object",
             properties: {
+              genreLabel: { type: "string" },
+              targetBpm: { type: "number" },
               recommendedSearch: { type: "string" },
+              trendingQueries: {
+                type: "array",
+                items: { type: "string" },
+              },
+              creatorStyles: {
+                type: "array",
+                items: { type: "string" },
+              },
               vibeReason: { type: "string" },
               recommendedVoice: { type: "string" },
               voicePersona: { type: "string" },
@@ -535,7 +758,11 @@ ${cleanedScript.slice(0, 10000)}
               sfxTip: { type: "string" },
             },
             required: [
+              "genreLabel",
+              "targetBpm",
               "recommendedSearch",
+              "trendingQueries",
+              "creatorStyles",
               "vibeReason",
               "recommendedVoice",
               "voicePersona",
@@ -603,7 +830,11 @@ ${cleanedScript.slice(0, 10000)}
         `You are an elite sound designer and audio director for short-form videos (TikTok / Reels / Shorts).
 Analyze the actual topic, emotional tone, and pacing of this script (angle: ${angle})—it can be ANY niche (tech, storytelling, business, design, science, lifestyle, etc.).
 Recommend:
+- genreLabel: concise genre/mood label (e.g. "Warm Lo-Fi Chillhop", "Driving Phonk", "Clean Tech Synth", "Ambient Piano").
+- targetBpm: ideal BPM number between 72 and 145.
 - recommendedSearch: specific 2-4 word instrumental track search query matching the mood.
+- trendingQueries: exactly 3 distinct trending/creator-friendly instrumental search queries tailored to the video.
+- creatorStyles: 2-3 recognizable editing/music vibe references (e.g. "MKBHD clean tech synth", "Calm documentary piano").
 - vibeReason: 1-2 crisp sentences explaining why this sound fits the story arc.
 - recommendedVoice: one of "Kore", "Puck", "Charon", "Fenrir", "Zephyr".
 - voicePersona: expressive narration delivery style.
@@ -619,7 +850,17 @@ ${scriptText.slice(0, 4000)}
         {
           type: Type.OBJECT,
           properties: {
+            genreLabel: { type: Type.STRING },
+            targetBpm: { type: Type.NUMBER },
             recommendedSearch: { type: Type.STRING },
+            trendingQueries: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            creatorStyles: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
             vibeReason: { type: Type.STRING },
             recommendedVoice: { type: Type.STRING },
             voicePersona: { type: Type.STRING },
@@ -629,7 +870,11 @@ ${scriptText.slice(0, 4000)}
             sfxTip: { type: Type.STRING },
           },
           required: [
+            "genreLabel",
+            "targetBpm",
             "recommendedSearch",
+            "trendingQueries",
+            "creatorStyles",
             "vibeReason",
             "recommendedVoice",
             "voicePersona",
@@ -1314,6 +1559,14 @@ Technical requirements:
           .replace(
             "transport.connect(createHMRHandler(handleMessage));",
             "/* HMR disabled: skip WebSocket connect */",
+          )
+          .replace(
+            'throw new SendBeforeConnectError("send was called before connect");',
+            "return;",
+          )
+          .replace(
+            'throw new SendBeforeConnectError("invoke was called before connect");',
+            "return;",
           );
         res.setHeader("Content-Type", "application/javascript");
         res.setHeader("Cache-Control", "no-store");

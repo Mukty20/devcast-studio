@@ -20,7 +20,9 @@ import { searchTrendingMusic } from '../services/musicService';
 import {
   generateGeminiVoiceover,
   generateHuggingFaceVoiceover,
+  measureAudioDuration,
   recommendAudioDirection,
+  syncBeatsToAudioDuration,
   transcribeAudioDetailed,
 } from '../services/ttsService';
 import { audioEngine } from '../engine/audioEngine';
@@ -84,14 +86,34 @@ export function SoundStudio({
 
   const [recording, setRecording] = useState(false);
   const [auditioningSynth, setAuditioningSynth] = useState(false);
+  const [voiceDurationSec, setVoiceDurationSec] = useState<number | null>(null);
 
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const lastRecordedBlobRef = useRef<Blob | null>(null);
+  const lastSearchedRecRef = useRef<string>('');
 
   useEffect(() => {
-    void runMusicSearch(project.recommendation.recommendedSearch || 'dark synthwave cyberpunk');
+    const query = project.recommendation.recommendedSearch || 'dark synthwave cyberpunk';
+    if (query !== lastSearchedRecRef.current) {
+      lastSearchedRecRef.current = query;
+      void runMusicSearch(query);
+    }
+  }, [project.recommendation.recommendedSearch]);
+
+  useEffect(() => {
+    if (!voiceoverUrl) {
+      setVoiceDurationSec(null);
+      return;
+    }
+    void (async () => {
+      const dur = await measureAudioDuration(voiceoverUrl);
+      if (dur) setVoiceDurationSec(dur);
+    })();
+  }, [voiceoverUrl]);
+
+  useEffect(() => {
     return () => {
       audioEngine.stopSynthLoop();
       if (previewAudioRef.current) {
@@ -220,7 +242,17 @@ export function SoundStudio({
       if (result) {
         lastRecordedBlobRef.current = result.blob;
         onVoiceoverChange(result.url, result.blob);
-        setVoStatus(`Gemini voice (${geminiVoice}) ready and synced to timeline.`);
+        const dur = await measureAudioDuration(result.blob);
+        if (dur) {
+          setVoiceDurationSec(dur);
+          onUpdateProject((prev) => ({
+            ...prev,
+            beats: syncBeatsToAudioDuration(prev.beats, dur),
+          }));
+          setVoStatus(`Gemini voice (${geminiVoice}) ready — synced ${project.beats.length} scenes to ${dur.toFixed(1)}s.`);
+        } else {
+          setVoStatus(`Gemini voice (${geminiVoice}) ready on timeline.`);
+        }
       } else {
         setVoStatus('Voice synthesis unavailable right now. Use Mic Recording or Browser Speech below.');
       }
@@ -251,7 +283,17 @@ export function SoundStudio({
       const url = await generateHuggingFaceVoiceover(fullScript, clientToken, hfModel);
       if (url) {
         onVoiceoverChange(url, null);
-        setVoStatus('Hugging Face voiceover ready.');
+        const dur = await measureAudioDuration(url);
+        if (dur) {
+          setVoiceDurationSec(dur);
+          onUpdateProject((prev) => ({
+            ...prev,
+            beats: syncBeatsToAudioDuration(prev.beats, dur),
+          }));
+          setVoStatus(`Hugging Face voiceover ready — synced scenes to ${dur.toFixed(1)}s.`);
+        } else {
+          setVoStatus('Hugging Face voiceover ready.');
+        }
       } else {
         setVoStatus('Hugging Face model is warming up or unavailable. Try Gemini AI Voice instead.');
       }
@@ -286,7 +328,19 @@ export function SoundStudio({
           lastRecordedBlobRef.current = blob;
           const url = URL.createObjectURL(blob);
           onVoiceoverChange(url, blob);
-          setVoStatus('Mic voiceover captured and attached to timeline.');
+          void (async () => {
+            const dur = await measureAudioDuration(blob);
+            if (dur) {
+              setVoiceDurationSec(dur);
+              onUpdateProject((prev) => ({
+                ...prev,
+                beats: syncBeatsToAudioDuration(prev.beats, dur),
+              }));
+              setVoStatus(`Mic voiceover captured — synced scenes to ${dur.toFixed(1)}s.`);
+            } else {
+              setVoStatus('Mic voiceover captured and attached to timeline.');
+            }
+          })();
         }
       };
 
@@ -356,18 +410,55 @@ export function SoundStudio({
           <div className="space-y-1.5 max-w-xl min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-indigo-400">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>AI Audio Director</span>
+              <span>AI Music &amp; Voice Director</span>
+              {project.recommendation.genreLabel && (
+                <>
+                  <span aria-hidden="true" className="text-zinc-600">·</span>
+                  <span className="text-emerald-300 font-semibold">{project.recommendation.genreLabel}</span>
+                </>
+              )}
+              {project.recommendation.targetBpm && (
+                <>
+                  <span aria-hidden="true" className="text-zinc-600">·</span>
+                  <span className="font-mono text-zinc-400">{project.recommendation.targetBpm} BPM</span>
+                </>
+              )}
               <span aria-hidden="true" className="text-zinc-600">·</span>
               <span className="font-mono text-zinc-400">
                 {project.recommendation.voiceRate.toFixed(2)}x pace
               </span>
             </div>
             <h3 className="text-base font-semibold text-zinc-100 break-words">
-              Recommended query: &ldquo;{project.recommendation.recommendedSearch}&rdquo;
+              Best match: &ldquo;{project.recommendation.recommendedSearch}&rdquo;
             </h3>
             <p className="text-sm text-zinc-400 leading-relaxed">
               {project.recommendation.vibeReason}
             </p>
+            {project.recommendation.creatorStyles && project.recommendation.creatorStyles.length > 0 && (
+              <p className="text-xs text-zinc-400">
+                Creator vibe references:{' '}
+                <span className="text-zinc-200">{project.recommendation.creatorStyles.join(' · ')}</span>
+              </p>
+            )}
+            {project.recommendation.trendingQueries && project.recommendation.trendingQueries.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] text-zinc-500 mr-0.5">Suggested searches:</span>
+                {project.recommendation.trendingQueries.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => void runMusicSearch(q)}
+                    className={`rounded-md border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                      searchQuery.toLowerCase() === q.toLowerCase()
+                        ? 'border-indigo-500 bg-indigo-500/20 text-indigo-200'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700 hover:text-white'
+                    }`}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400 pt-1">
               <span>
                 Voice: <strong className="text-zinc-200">{project.recommendation.recommendedVoice || geminiVoice}</strong> ({project.recommendation.voicePersona})
@@ -403,10 +494,10 @@ export function SoundStudio({
             <button
               type="button"
               onClick={handleApplyFullAudioPlan}
-              className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors text-center leading-tight sm:whitespace-nowrap cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5" />
-              Apply Full Sound Plan
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span>Apply Full Sound Plan</span>
             </button>
           </div>
         </div>
@@ -796,24 +887,24 @@ export function SoundStudio({
             <button
               type="button"
               onClick={() => void handleToggleMicRecording()}
-              className={`min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-2 text-xs font-semibold transition-colors text-center leading-tight sm:whitespace-nowrap cursor-pointer ${
                 recording
                   ? 'bg-rose-600 text-white hover:bg-rose-500'
                   : 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
               }`}
             >
-              {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-rose-400" />}
-              {recording ? 'Stop Recording' : 'Record Mic'}
+              {recording ? <Square className="w-3.5 h-3.5 shrink-0" /> : <Mic className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
+              <span>{recording ? 'Stop Recording' : 'Record Mic'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleTranscribeVoiceover()}
               disabled={transcribing || (!lastRecordedBlobRef.current && !voiceoverUrl)}
-              className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
+              className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 sm:px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800 transition-colors text-center leading-tight sm:whitespace-nowrap cursor-pointer disabled:opacity-40"
             >
-              {transcribing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-400" />}
-              Sync Mic to Script
+              {transcribing ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />}
+              <span>Sync Mic to Script</span>
             </button>
           </div>
 
@@ -833,20 +924,47 @@ export function SoundStudio({
         )}
 
         {voiceoverUrl && (
-          <div className="flex items-center gap-2 sm:gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
-            <audio controls src={voiceoverUrl} className="h-9 flex-1 min-w-0" />
-            <button
-              type="button"
-              onClick={() => {
-                lastRecordedBlobRef.current = null;
-                onVoiceoverChange(null, null);
-                setVoStatus('Voiceover removed.');
-              }}
-              aria-label="Remove voiceover"
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 transition-colors cursor-pointer shrink-0"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+          <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <audio controls src={voiceoverUrl} className="h-9 flex-1 min-w-0" />
+              <button
+                type="button"
+                onClick={() => {
+                  lastRecordedBlobRef.current = null;
+                  setVoiceDurationSec(null);
+                  onVoiceoverChange(null, null);
+                  setVoStatus('Voiceover removed.');
+                }}
+                aria-label="Remove voiceover"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 transition-colors cursor-pointer shrink-0"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-emerald-500/15">
+              <span className="text-[11px] font-mono text-emerald-300/90">
+                {voiceDurationSec ? `Voice: ${voiceDurationSec.toFixed(1)}s` : 'Measuring voice...'} · Scenes: {project.beats.reduce((s, b) => s + b.duration, 0).toFixed(1)}s
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void (async () => {
+                    const dur = voiceDurationSec ?? (await measureAudioDuration(voiceoverUrl));
+                    if (dur) {
+                      setVoiceDurationSec(dur);
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        beats: syncBeatsToAudioDuration(prev.beats, dur),
+                      }));
+                      setVoStatus(`Synced ${project.beats.length} scenes cleanly to ${dur.toFixed(1)}s voiceover.`);
+                    }
+                  })();
+                }}
+                className="min-h-[34px] sm:min-h-0 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+              >
+                Sync Scene Timing to Voice
+              </button>
+            </div>
           </div>
         )}
       </section>

@@ -1,4 +1,93 @@
-import type { AudioRecommendation, ContentAngle } from '../types/studio';
+import type { AudioRecommendation, Beat, ContentAngle } from '../types/studio';
+
+export async function measureAudioDuration(source: Blob | string): Promise<number | null> {
+  if (typeof window === 'undefined') return null;
+
+  if (source instanceof Blob) {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const arrBuf = await source.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+        await ctx.close().catch(() => undefined);
+        if (Number.isFinite(decoded.duration) && decoded.duration > 0.2) {
+          return decoded.duration;
+        }
+      }
+    } catch {
+      // Fallback to HTMLAudioElement below
+    }
+  }
+
+  return new Promise((resolve) => {
+    const audio = document.createElement('audio');
+    const url = source instanceof Blob ? URL.createObjectURL(source) : source;
+    let settled = false;
+    const finish = (dur: number | null) => {
+      if (settled) return;
+      settled = true;
+      if (source instanceof Blob) {
+        URL.revokeObjectURL(url);
+      }
+      audio.src = '';
+      resolve(dur);
+    };
+    const timer = window.setTimeout(() => finish(null), 5000);
+    audio.preload = 'metadata';
+    audio.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      const d = audio.duration;
+      finish(Number.isFinite(d) && d > 0.2 && d < 600 ? d : null);
+    };
+    audio.onerror = () => {
+      window.clearTimeout(timer);
+      finish(null);
+    };
+    audio.src = url;
+  });
+}
+
+function getSpeechWeight(text: string): number {
+  const clean = text.trim();
+  if (!clean) return 2;
+  const words = clean.split(/\s+/).filter(Boolean);
+  const charWeight = clean.replace(/\s+/g, '').length * 0.14;
+  const pauseBonus =
+    (clean.match(/[.!?]/g)?.length ?? 0) * 1.1 +
+    (clean.match(/[,;:—–-]/g)?.length ?? 0) * 0.45;
+  return Math.max(1.5, words.length + charWeight * 0.35 + pauseBonus);
+}
+
+export function syncBeatsToAudioDuration(beats: Beat[], totalAudioSec: number): Beat[] {
+  if (beats.length === 0 || !Number.isFinite(totalAudioSec) || totalAudioSec <= 0.5) {
+    return beats;
+  }
+  const weights = beats.map((b) => getSpeechWeight(b.narration));
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+  const rawDurations = weights.map((w) => (w / totalWeight) * totalAudioSec);
+  const minDur = Math.min(1.4, totalAudioSec / beats.length);
+
+  const clamped = rawDurations.map((d) => Math.max(minDur, d));
+  const clampedSum = clamped.reduce((sum, d) => sum + d, 0) || 1;
+  const normalized = clamped.map((d) => Number(((d / clampedSum) * totalAudioSec).toFixed(1)));
+
+  // Adjust final scene so total matches exact voiceover duration cleanly
+  const sumExceptLast = normalized
+    .slice(0, -1)
+    .reduce((sum, d) => sum + d, 0);
+  normalized[normalized.length - 1] = Math.max(
+    0.8,
+    Number((totalAudioSec - sumExceptLast).toFixed(1)),
+  );
+
+  return beats.map((beat, idx) => ({
+    ...beat,
+    duration: normalized[idx],
+  }));
+}
 
 function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
@@ -161,6 +250,10 @@ function getLocalAudioRecommendation(
   if (angle === 'review' || lower.includes('stop') || lower.includes('mistake')) {
     return {
       recommendedSearch: 'drift phonk instrumental',
+      genreLabel: 'Punchy Drift Phonk',
+      targetBpm: 128,
+      trendingQueries: ['drift phonk instrumental', 'fast electronic beat', 'dark trap instrumental'],
+      creatorStyles: ['Fireship snappy verdict cuts', 'Bold tech comparison hook'],
       vibeReason: 'High-momentum 128 BPM drive keeps sharp takes and rapid visual cuts punchy.',
       recommendedVoice: 'Fenrir',
       voicePersona: 'Confident, fast-paced reviewer with crisp emphasis',
@@ -170,9 +263,13 @@ function getLocalAudioRecommendation(
       sfxTip: 'Hit a sub-drop on the opening hook and quick whooshes on verdict shifts.',
     };
   }
-  if (angle === 'build' || lower.includes('built') || lower.includes('ship')) {
+  if (angle === 'build' || lower.includes('built') || lower.includes('ship') || lower.includes('coffee') || lower.includes('calm')) {
     return {
       recommendedSearch: 'lofi chill storytelling beats',
+      genreLabel: 'Warm Lo-Fi Chillhop',
+      targetBpm: 88,
+      trendingQueries: ['lofi chill beats', 'soft ambient piano', 'chillhop coding music'],
+      creatorStyles: ['Calm dev-vlog pocket', 'Storytelling lo-fi underscore'],
       vibeReason: 'Warm 88 BPM pocket gives creator logs clarity and flow without competing with narration.',
       recommendedVoice: 'Puck',
       voicePersona: 'Warm, practical creator sharing hands-on lessons',
@@ -184,6 +281,10 @@ function getLocalAudioRecommendation(
   }
   return {
     recommendedSearch: 'cinematic ambient explainer',
+    genreLabel: 'Modern Tech Synth',
+    targetBpm: 114,
+    trendingQueries: ['cinematic ambient explainer', 'dark synthwave cyberpunk', 'minimal electronic pulse'],
+    creatorStyles: ['MKBHD clean tech synth', 'Veritasium curiosity pulse'],
     vibeReason: 'Measured pulse builds curiosity and keeps complex explanations easy to follow.',
     recommendedVoice: 'Zephyr',
     voicePersona: 'Clear, curious documentary explainer',
@@ -223,6 +324,14 @@ export async function recommendAudioDirection(
             : 'synthwave';
         return {
           recommendedSearch: data.recommendedSearch,
+          genreLabel: data.genreLabel?.trim() || undefined,
+          targetBpm: Number.isFinite(Number(data.targetBpm)) ? Math.max(60, Math.min(180, Math.round(Number(data.targetBpm)))) : undefined,
+          trendingQueries: Array.isArray(data.trendingQueries)
+            ? data.trendingQueries.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).slice(0, 4)
+            : undefined,
+          creatorStyles: Array.isArray(data.creatorStyles)
+            ? data.creatorStyles.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 3)
+            : undefined,
           vibeReason: data.vibeReason,
           recommendedVoice,
           voicePersona: data.voicePersona || 'Clear creator narration',

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -15,7 +15,6 @@ import {
   Lightbulb,
   Loader2,
   Music2,
-  Palette,
   Play,
   Plus,
   RefreshCw,
@@ -26,6 +25,7 @@ import {
   Trash2,
   Upload,
   Volume2,
+  X,
 } from 'lucide-react';
 import type {
   Beat,
@@ -39,12 +39,15 @@ import type {
   SfxType,
   StudioProject,
   StudioStep,
+  TransitionType,
   VisualType,
 } from './types/studio';
 import {
   IMAGE_ENGINE_OPTIONS,
   IMAGE_STYLE_OPTIONS,
   STUDIO_BROLL_PRESETS,
+  TRANSITION_OPTIONS,
+  autoPairTransitionsAndSfx,
   buildFluxImageUrl,
   generateProjectFromPrompt,
   generateProjectFromScript,
@@ -53,8 +56,18 @@ import {
   isLegacyBrokenImageUrl,
   stripSubtitleTimestamps,
 } from './services/aiService';
-import { generateGeminiVoiceover, recommendAudioDirection } from './services/ttsService';
+import {
+  generateGeminiVoiceover,
+  measureAudioDuration,
+  recommendAudioDirection,
+  syncBeatsToAudioDuration,
+} from './services/ttsService';
 import { deleteMediaBlob, loadMediaBlob, saveMediaBlob } from './services/storageService';
+import {
+  canNativeShareVideo,
+  convertBlobToUniversalMp4,
+  shareVideoNatively,
+} from './services/videoExportService';
 import { audioEngine } from './engine/audioEngine';
 import { SoundStudio } from './components/SoundStudio';
 import { LiveViewport } from './components/LiveViewport';
@@ -159,11 +172,18 @@ function loadSavedProject(): StudioProject {
     if (!parsed.beats || !Array.isArray(parsed.beats) || parsed.beats.length === 0) {
       return createDefaultProject();
     }
-    const sanitizedBeats = parsed.beats.map((b, idx) =>
-      isLegacyBrokenImageUrl(b.imageUrl)
-        ? { ...b, imageUrl: buildFluxImageUrl(b.prompt || '', 101 + idx * 17) }
-        : b,
-    );
+    const sanitizedBeats: Beat[] = parsed.beats.map((b, idx) => {
+      const normalizedType: VisualType = b.visualType === 'code' ? 'code' : 'ai';
+      const needsImage =
+        normalizedType === 'ai' && (!b.imageUrl || isLegacyBrokenImageUrl(b.imageUrl));
+      return {
+        ...b,
+        visualType: normalizedType,
+        imageUrl: needsImage
+          ? buildFluxImageUrl(b.prompt || '', 101 + idx * 17)
+          : b.imageUrl,
+      };
+    });
     return {
       ...createDefaultProject(),
       ...parsed,
@@ -202,6 +222,8 @@ export default function App() {
   const [step, setStep] = useState<StudioStep>('idea');
   const [mobilePreview, setMobilePreview] = useState(false);
   const [project, setProject] = useState<StudioProject>(loadSavedProject);
+  const [focusedBeat, setFocusedBeat] = useState<{ beatId: string; nonce: number } | null>(null);
+  const editorPaneRef = useRef<HTMLDivElement | null>(null);
   const [voiceoverUrl, setVoiceoverUrl] = useState<string | null>(null);
   const [useBrowserSpeech, setUseBrowserSpeech] = useState(true);
 
@@ -224,9 +246,12 @@ export default function App() {
   const [exportFps, setExportFps] = useState<ExportFps>(30);
   const [autoExportTrigger, setAutoExportTrigger] = useState(0);
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
+  const [exportedVideoBlob, setExportedVideoBlob] = useState<Blob | null>(null);
   const [exportedThumbUrl, setExportedThumbUrl] = useState<string | null>(null);
   const [exportedExt, setExportedExt] = useState<'mp4' | 'webm'>('mp4');
   const [exportedQuality, setExportedQuality] = useState<ExportQuality>('1080p');
+  const [convertingToMp4, setConvertingToMp4] = useState(false);
+  const [manualPostNotice, setManualPostNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [webhookUrl, setWebhookUrl] = useState('');
@@ -317,13 +342,15 @@ export default function App() {
         recommendation: audioRec,
       }));
 
-      // Auto-generate bespoke scene visuals for AI beats (all of them if Cloudflare FLUX is active, else first beat)
+      // Auto-generate bespoke scene visuals for AI beats (all if key configured, else up to 2 with vector fallback)
       const healthRes = await fetch('/api/health').catch(() => null);
       const health = healthRes && healthRes.ok
         ? ((await healthRes.json()) as { cloudflareConfigured?: boolean; pollinationsKeyConfigured?: boolean })
         : null;
       const aiBeats = nextBeats.filter((b) => b.visualType === 'ai');
-      const maxAuto = health?.cloudflareConfigured || health?.pollinationsKeyConfigured ? aiBeats.length : Math.min(1, aiBeats.length);
+      const maxAuto = health?.cloudflareConfigured || health?.pollinationsKeyConfigured
+        ? aiBeats.length
+        : Math.min(2, aiBeats.length);
 
       for (let i = 0; i < maxAuto; i++) {
         const beat = aiBeats[i];
@@ -351,6 +378,7 @@ export default function App() {
           ? `Ready — generated ${nextBeats.length} scenes, ${maxAuto} bespoke visual${maxAuto === 1 ? '' : 's'}, sound plan & titles.`
           : 'Ready — storyboard, sound plan & title options updated.',
       );
+      goToStep('scenes');
     } catch {
       setScriptError('Could not generate script. Please try again.');
       setGenerationStatus(null);
@@ -414,7 +442,7 @@ export default function App() {
         const maxAuto =
           health?.cloudflareConfigured || health?.pollinationsKeyConfigured
             ? aiBeats.length
-            : Math.min(1, aiBeats.length);
+            : Math.min(2, aiBeats.length);
 
         for (let i = 0; i < maxAuto; i++) {
           const beat = aiBeats[i];
@@ -452,6 +480,13 @@ export default function App() {
           handleVoiceoverChange(voiceResult.url, voiceResult.blob);
           setUseBrowserSpeech(false);
           voiceReady = true;
+          const dur = await measureAudioDuration(voiceResult.blob);
+          if (dur) {
+            setProject((prev) => ({
+              ...prev,
+              beats: syncBeatsToAudioDuration(prev.beats, dur),
+            }));
+          }
         }
       }
 
@@ -469,6 +504,7 @@ export default function App() {
             `${visualsCreated > 0 ? `, ${visualsCreated} visual${visualsCreated === 1 ? '' : 's'}` : ''}` +
             `${voiceReady ? ', AI voiceover' : ''}, sound plan & metadata.`,
         );
+        goToStep('scenes');
       }
     } catch (err) {
       setScriptError(err instanceof Error ? err.message : 'Could not build video from your script.');
@@ -494,6 +530,7 @@ export default function App() {
   function goToStep(nextStep: StudioStep) {
     setStep(nextStep);
     setMobilePreview(false);
+    editorPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -507,11 +544,16 @@ export default function App() {
     goToStep('scenes');
   }
 
+  function focusBeatInPreview(beatId: string) {
+    setFocusedBeat((prev) => ({ beatId, nonce: (prev?.nonce ?? 0) + 1 }));
+  }
+
   function handleUpdateBeat(beatId: string, patch: Partial<Beat>) {
     setProject((prev) => ({
       ...prev,
       beats: prev.beats.map((b) => (b.id === beatId ? { ...b, ...patch } : b)),
     }));
+    focusBeatInPreview(beatId);
   }
 
   async function handleRegenerateBeatImage(beat: Beat) {
@@ -568,17 +610,10 @@ export default function App() {
       narration:
         visualType === 'code'
           ? 'Walk through the exact snippet powering this step.'
-          : visualType === 'palette'
-            ? 'Highlight the core takeaway clearly on screen.'
-            : 'Describe what happens in this scene.',
+          : 'Describe what happens in this scene.',
       visualType,
       prompt: starterPrompt,
       imageStyle: 'freeform',
-      palette: {
-        moodName: 'Custom Scene',
-        colors: ['#0f172a', '#1e293b', '#6366f1', '#f8fafc'],
-        headline: 'Your Key Idea Here',
-      },
       codeSnippet:
         visualType === 'code' ? `// Add your snippet\nexport const step = "READY";` : '',
       sfx: 'whoosh',
@@ -608,7 +643,6 @@ export default function App() {
     const duplicate: Beat = {
       ...source,
       id: copyId,
-      palette: source.palette ? { ...source.palette, colors: [...source.palette.colors] } : undefined,
     };
     setProject((prev) => {
       const next = [...prev.beats];
@@ -643,8 +677,74 @@ export default function App() {
     setProject(fresh);
     handleVoiceoverChange(null, null);
     setExportedVideoUrl(null);
+    setExportedVideoBlob(null);
     setExportedThumbUrl(null);
+    setManualPostNotice(null);
     goToStep('idea');
+  }
+
+  async function handleConvertExistingToMp4() {
+    if (!exportedVideoBlob || convertingToMp4) return;
+    setConvertingToMp4(true);
+    setManualPostNotice('Converting video to phone-ready MP4 (H.264 / AAC)...');
+    try {
+      const converted = await convertBlobToUniversalMp4(exportedVideoBlob, {
+        quality: exportedQuality,
+        fps: exportFps,
+        onStatus: (msg) => setManualPostNotice(msg),
+      });
+      setExportedVideoBlob(converted.blob);
+      setExportedVideoUrl(converted.url);
+      setExportedExt('mp4');
+      setManualPostNotice('Converted to universal MP4 — plays natively on phones and social apps (no VLC needed).');
+    } catch (err) {
+      setManualPostNotice(
+        err instanceof Error ? err.message : 'Could not convert to MP4 right now.',
+      );
+    } finally {
+      setConvertingToMp4(false);
+    }
+  }
+
+  async function handleShareOrPostManually() {
+    if (!exportedVideoUrl) return;
+    const filename = `devcast-short-${exportedQuality}-${Date.now()}.${exportedExt}`;
+    const captionBundle = [project.metadata.title, '', project.metadata.caption, '', project.metadata.tags]
+      .filter((l) => l !== undefined)
+      .join('\n')
+      .trim();
+
+    try {
+      await navigator.clipboard.writeText(captionBundle);
+    } catch {
+      // Ignore clipboard failure
+    }
+
+    if (exportedVideoBlob && canNativeShareVideo(exportedVideoBlob, filename)) {
+      const outcome = await shareVideoNatively(
+        exportedVideoBlob,
+        filename,
+        project.metadata.title,
+        captionBundle,
+      );
+      if (outcome === 'shared') {
+        setManualPostNotice('Opened your device share sheet — caption & tags also copied.');
+        return;
+      }
+      if (outcome === 'cancelled') {
+        setManualPostNotice('Share cancelled. Your video is ready to save or share anytime.');
+        return;
+      }
+    }
+
+    // Desktop / non-share-sheet fallback: download file directly + copy caption for manual upload.
+    const a = document.createElement('a');
+    a.href = exportedVideoUrl;
+    a.download = filename;
+    a.click();
+    setManualPostNotice(
+      `Downloaded .${exportedExt.toUpperCase()} and copied your title, caption & hashtags — ready to upload manually to TikTok, Reels, Shorts, or any platform.`,
+    );
   }
 
   async function handleCopyText(key: string, text: string) {
@@ -764,10 +864,10 @@ export default function App() {
   const estScriptSec = scriptWordCount > 0 ? Math.max(3, Math.round(scriptWordCount / 2.6)) : 0;
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-[#f4f4f5] flex flex-col overflow-x-clip">
+    <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#09090b] text-[#f4f4f5] flex flex-col overflow-x-clip">
       <OfflineIndicator />
       {/* Strict 3-Zone Top Header (Compact on mobile; step tabs move to bottom thumb bar) */}
-      <header className="border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-30">
+      <header className="border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-30 shrink-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-16 flex items-center justify-between gap-3 md:gap-8">
           <button
             type="button"
@@ -818,15 +918,18 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Studio Split Layout */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 md:pb-8 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        <div className={`lg:col-span-8 space-y-5 sm:space-y-6 min-w-0 ${mobilePreview ? 'hidden md:block' : 'block'}`}>
+      {/* Main Studio Split Layout (Independent left-pane scroll + static right preview on md+ screens) */}
+      <main className="flex-1 min-h-0 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:py-0 grid grid-cols-1 md:grid-cols-12 md:grid-rows-[minmax(0,1fr)] gap-6 lg:gap-8 md:overflow-hidden">
+        <div
+          ref={editorPaneRef}
+          className={`md:col-span-7 lg:col-span-8 md:h-full md:min-h-0 md:overflow-y-auto md:overscroll-contain md:py-6 md:pr-2 md:pb-12 space-y-5 sm:space-y-6 min-w-0 ${mobilePreview ? 'hidden md:block' : 'block'}`}
+        >
           {/* Unboxed Studio Context Strip */}
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pb-3 sm:pb-4 border-b border-zinc-800/70">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-400 font-mono">
               <span>{project.beats.length} scenes</span>
               <span aria-hidden="true">·</span>
-              <span>{totalSec}s total</span>
+              <span>{Number(totalSec.toFixed(1))}s total</span>
               <span aria-hidden="true">·</span>
               <span>9:16 vertical</span>
               <span aria-hidden="true" className="hidden sm:inline">·</span>
@@ -836,6 +939,20 @@ export default function App() {
               Angle: <span className="text-zinc-200 font-medium capitalize">{project.angle}</span>
             </div>
           </div>
+
+          {generationStatus && !scriptError && step !== 'idea' && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300">
+              <span className="min-w-0 leading-relaxed">{generationStatus}</span>
+              <button
+                type="button"
+                onClick={() => setGenerationStatus(null)}
+                aria-label="Dismiss status notice"
+                className="text-emerald-300/70 hover:text-white cursor-pointer shrink-0 p-0.5"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Step 1: Idea & Hook Lab / Script-to-Video Automation */}
           {step === 'idea' && (
@@ -1035,28 +1152,28 @@ export default function App() {
                       type="button"
                       onClick={() => void handleGenerateProject()}
                       disabled={generatingScript}
-                      className="min-h-[46px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-[#32b69f] px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                      className="min-h-[46px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-[#32b69f] px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors text-center leading-snug cursor-pointer disabled:opacity-50"
                     >
                       {generatingScript ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                       ) : (
-                        <Sparkles className="w-4 h-4" />
+                        <Sparkles className="w-4 h-4 shrink-0" />
                       )}
-                      {generatingScript ? 'Directing Full Video...' : 'Generate Deep Script, Visuals & Sound'}
+                      <span>{generatingScript ? 'Directing Full Video...' : 'Generate Deep Script, Visuals & Sound'}</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => void handleAutomateScriptToVideo()}
                       disabled={generatingScript}
-                      className="min-h-[46px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-[#32b69f] px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                      className="min-h-[46px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-[#32b69f] px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors text-center leading-snug cursor-pointer disabled:opacity-50"
                     >
                       {generatingScript ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                       ) : (
-                        <Film className="w-4 h-4" />
+                        <Film className="w-4 h-4 shrink-0" />
                       )}
-                      {generatingScript ? 'Building Video From Script...' : 'Turn Script Into Complete Video'}
+                      <span>{generatingScript ? 'Building Video From Script...' : 'Turn Script Into Complete Video'}</span>
                     </button>
                   )}
 
@@ -1115,7 +1232,7 @@ export default function App() {
                     Edit spoken narration, visual slide type, code snippets, and transition SFX per scene.
                   </p>
                 </div>
-                <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => handleAddBeat('ai')}
@@ -1124,15 +1241,6 @@ export default function App() {
                     <Plus className="w-3.5 h-3.5 shrink-0" />
                     <span className="sm:hidden">Image</span>
                     <span className="hidden sm:inline">AI Image</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAddBeat('palette')}
-                    className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 sm:px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span className="sm:hidden">Palette</span>
-                    <span className="hidden sm:inline">Palette Card</span>
                   </button>
                   <button
                     type="button"
@@ -1146,11 +1254,41 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Consistent Transition & SFX Preset Bar */}
+              <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-zinc-400">
+                  Apply consistent transitions &amp; SFX across all scenes:
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([
+                    { id: 'editorial', label: 'Clean Editorial' },
+                    { id: 'dynamic', label: 'Dynamic Creator' },
+                    { id: 'tech', label: 'Tech / Code' },
+                  ] as const).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        setProject((prev) => ({
+                          ...prev,
+                          beats: autoPairTransitionsAndSfx(prev.beats, preset.id),
+                        }))
+                      }
+                      className="min-h-[34px] sm:min-h-0 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-indigo-500 hover:text-white cursor-pointer transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-4">
                 {project.beats.map((beat, idx) => (
                   <article
                     key={beat.id}
                     id={beat.id}
+                    onClick={() => focusBeatInPreview(beat.id)}
+                    onFocusCapture={() => focusBeatInPreview(beat.id)}
                     className="rounded-xl border border-zinc-800 bg-[#111116] p-4 sm:p-5 space-y-4"
                   >
                     <div className="flex flex-col gap-3">
@@ -1163,15 +1301,16 @@ export default function App() {
                             <span className="hidden sm:inline">Duration</span>
                             <input
                               type="number"
-                              min={2}
-                              max={12}
+                              step={0.1}
+                              min={1}
+                              max={20}
                               value={beat.duration}
                               onChange={(e) =>
                                 handleUpdateBeat(beat.id, {
-                                  duration: Math.max(2, Math.min(12, Number(e.target.value) || 4)),
+                                  duration: Math.max(1, Math.min(20, Number(e.target.value) || 4)),
                                 })
                               }
-                              className="w-12 sm:w-14 min-h-[34px] sm:min-h-0 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 font-mono"
+                              className="w-14 sm:w-16 min-h-[34px] sm:min-h-0 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 font-mono"
                             />
                             <span>s</span>
                           </label>
@@ -1223,10 +1362,9 @@ export default function App() {
 
                       {/* Row 2: Visual Mode Toggle + Transition SFX */}
                       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
-                        <div className="grid grid-cols-3 sm:flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 w-full sm:w-auto">
+                        <div className="grid grid-cols-2 sm:flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 w-full sm:w-auto">
                           {([
                             { id: 'ai', label: 'AI Image', shortLabel: 'Image', icon: ImageIcon },
-                            { id: 'palette', label: 'Palette Card', shortLabel: 'Palette', icon: Palette },
                             { id: 'code', label: 'Code Card', shortLabel: 'Code', icon: Code2 },
                           ] as const).map((mode) => {
                             const Icon = mode.icon;
@@ -1254,15 +1392,33 @@ export default function App() {
                           })}
                         </div>
 
-                        <div className="flex items-center gap-2 sm:ml-auto">
+                        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
                           <select
+                            aria-label="Scene transition"
+                            value={beat.transition ?? 'crossfade'}
+                            onChange={(e) =>
+                              handleUpdateBeat(beat.id, {
+                                transition: e.target.value as TransitionType,
+                              })
+                            }
+                            className="flex-1 sm:flex-initial min-w-0 min-h-[38px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                          >
+                            {TRANSITION_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                In: {opt.label}
+                              </option>
+                            ))}
+                          </select>
+
+                          <select
+                            aria-label="Scene sound effect"
                             value={beat.sfx}
                             onChange={(e) => {
                               const nextSfx = e.target.value as SfxType;
                               handleUpdateBeat(beat.id, { sfx: nextSfx });
                               audioEngine.playSfx(nextSfx);
                             }}
-                            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                            className="flex-1 sm:flex-initial min-w-0 min-h-[38px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
                           >
                             <option value="none">SFX: None</option>
                             <option value="subdrop">SFX: Sub-Drop</option>
@@ -1298,6 +1454,7 @@ export default function App() {
                       {beat.visualReason && (
                         <p className="text-[11px] text-indigo-300/80 mt-1.5">
                           Director note: {beat.visualReason}
+                          {beat.visualKeywords ? ` · Focus: ${beat.visualKeywords}` : ''}
                         </p>
                       )}
                     </div>
@@ -1378,19 +1535,19 @@ export default function App() {
                               type="button"
                               onClick={() => void handleRegenerateBeatImage(beat)}
                               disabled={regeneratingBeatId === beat.id}
-                              className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50 text-center leading-tight sm:whitespace-nowrap"
                             >
                               {regeneratingBeatId === beat.id ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                               ) : (
                                 <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                               )}
-                              {regeneratingBeatId === beat.id ? 'Generating...' : 'Generate Visual'}
+                              <span>{regeneratingBeatId === beat.id ? 'Generating...' : 'Generate Visual'}</span>
                             </button>
 
-                            <label className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-900 cursor-pointer whitespace-nowrap">
+                            <label className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-900 cursor-pointer text-center leading-tight sm:whitespace-nowrap">
                               <Upload className="w-3.5 h-3.5 shrink-0" />
-                              Upload Image
+                              <span>Upload Image</span>
                               <input
                                 type="file"
                                 accept="image/*"
@@ -1441,85 +1598,6 @@ export default function App() {
                           )}
                         </div>
                       </div>
-                    ) : beat.visualType === 'palette' ? (
-                      <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <label className="space-y-1">
-                            <span className="block text-xs font-medium text-zinc-400">
-                              Mood Label
-                            </span>
-                            <input
-                              type="text"
-                              value={beat.palette?.moodName ?? 'Editorial Mood'}
-                              onChange={(e) =>
-                                handleUpdateBeat(beat.id, {
-                                  palette: {
-                                    moodName: e.target.value,
-                                    colors: beat.palette?.colors ?? ['#0f172a', '#1e293b', '#6366f1', '#10b981'],
-                                    headline: beat.palette?.headline ?? beat.narration.slice(0, 42),
-                                  },
-                                })
-                              }
-                              className="w-full min-h-[40px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-sm sm:text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
-                            />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="block text-xs font-medium text-zinc-400">
-                              Focal Card Headline
-                            </span>
-                            <input
-                              type="text"
-                              value={beat.palette?.headline ?? ''}
-                              onChange={(e) =>
-                                handleUpdateBeat(beat.id, {
-                                  palette: {
-                                    moodName: beat.palette?.moodName ?? 'Editorial Mood',
-                                    colors: beat.palette?.colors ?? ['#0f172a', '#1e293b', '#6366f1', '#10b981'],
-                                    headline: e.target.value,
-                                  },
-                                })
-                              }
-                              placeholder="Punchy 3-7 word takeaway..."
-                              className="w-full min-h-[40px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-sm sm:text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none"
-                            />
-                          </label>
-                        </div>
-                        <div className="space-y-1.5">
-                          <span className="block text-xs font-medium text-zinc-400">
-                            Scene Color Palette (click any swatch to tweak)
-                          </span>
-                          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
-                            {(beat.palette?.colors ?? ['#0f172a', '#1e293b', '#6366f1', '#10b981']).map((hex, cIdx) => (
-                              <label
-                                key={`${beat.id}-color-${cIdx}`}
-                                className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 cursor-pointer"
-                              >
-                                <input
-                                  type="color"
-                                  value={/^#[0-9a-fA-F]{6}$/.test(hex) ? hex : '#6366f1'}
-                                  onChange={(e) => {
-                                    const nextColors = [
-                                      ...(beat.palette?.colors ?? ['#0f172a', '#1e293b', '#6366f1', '#10b981']),
-                                    ];
-                                    nextColors[cIdx] = e.target.value;
-                                    handleUpdateBeat(beat.id, {
-                                      palette: {
-                                        moodName: beat.palette?.moodName ?? 'Editorial Mood',
-                                        colors: nextColors,
-                                        headline: beat.palette?.headline ?? '',
-                                      },
-                                    });
-                                  }}
-                                  className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
-                                />
-                                <span className="text-[11px] font-mono text-zinc-300 uppercase">
-                                  {hex}
-                                </span>
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
                     ) : (
                       <div>
                         <label className="block text-xs font-medium text-zinc-400 mb-1.5">
@@ -1531,7 +1609,7 @@ export default function App() {
                           onChange={(e) =>
                             handleUpdateBeat(beat.id, { codeSnippet: e.target.value })
                           }
-                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs text-emerald-300 font-mono focus:border-indigo-500 focus:outline-none"
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm sm:text-xs text-emerald-300 font-mono focus:border-indigo-500 focus:outline-none"
                         />
                       </div>
                     )}
@@ -1539,7 +1617,7 @@ export default function App() {
                       <span className="text-[11px] text-zinc-500 sm:mr-auto">
                         Insert after Scene {idx + 1}:
                       </span>
-                      <div className="grid grid-cols-3 sm:flex items-center gap-2">
+                      <div className="grid grid-cols-2 sm:flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleAddBeat('ai', idx)}
@@ -1547,14 +1625,6 @@ export default function App() {
                         >
                           <Plus className="w-3 h-3" />
                           Image
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAddBeat('palette', idx)}
-                          className="min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                          Palette
                         </button>
                         <button
                           type="button"
@@ -1582,14 +1652,6 @@ export default function App() {
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
                     Add AI Image
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAddBeat('palette')}
-                    className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <Palette className="w-3.5 h-3.5" />
-                    Add Palette Card
                   </button>
                   <button
                     type="button"
@@ -1655,30 +1717,30 @@ export default function App() {
                       type="button"
                       onClick={() => void handleRegenerateMetadata()}
                       disabled={regeneratingMeta}
-                      className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs font-semibold text-zinc-100 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                      className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs font-semibold text-zinc-100 hover:bg-zinc-800 transition-colors text-center leading-tight sm:whitespace-nowrap cursor-pointer disabled:opacity-50"
                     >
                       {regeneratingMeta ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       ) : (
-                        <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                        <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                       )}
-                      {regeneratingMeta ? 'Writing...' : 'Fresh Titles & Captions'}
+                      <span>{regeneratingMeta ? 'Writing...' : 'Fresh Titles & Captions'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => goToStep('schedule')}
-                      className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 transition-colors text-center leading-tight sm:whitespace-nowrap cursor-pointer"
                     >
-                      <Calendar className="w-3.5 h-3.5" />
-                      Schedule Ahead
+                      <Calendar className="w-3.5 h-3.5 shrink-0" />
+                      <span>Schedule Ahead</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleDownloadMetadataBundle}
-                      className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors text-center leading-tight sm:whitespace-nowrap cursor-pointer"
                     >
-                      <Download className="w-4 h-4" />
-                      Download Asset Bundle
+                      <Download className="w-4 h-4 shrink-0" />
+                      <span>Download Asset Bundle</span>
                     </button>
                   </div>
                 </div>
@@ -1705,7 +1767,7 @@ export default function App() {
                           metadata: { ...prev.metadata, title: e.target.value },
                         }))
                       }
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
                     />
                     {project.metadata.titleOptions && project.metadata.titleOptions.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mt-2">
@@ -1753,7 +1815,7 @@ export default function App() {
                           metadata: { ...prev.metadata, caption: e.target.value },
                         }))
                       }
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
                     />
                     {project.metadata.captionOptions && project.metadata.captionOptions.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mt-2">
@@ -1804,7 +1866,7 @@ export default function App() {
                             metadata: { ...prev.metadata, pinnedComment: e.target.value },
                           }))
                         }
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-200 focus:border-indigo-500 focus:outline-none"
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-xs text-zinc-200 focus:border-indigo-500 focus:outline-none"
                       />
                     </div>
                   )}
@@ -1830,26 +1892,80 @@ export default function App() {
                           metadata: { ...prev.metadata, tags: e.target.value },
                         }))
                       }
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 font-mono focus:border-indigo-500 focus:outline-none"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 font-mono focus:border-indigo-500 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 {exportedVideoUrl && (
-                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
-                    <div className="flex items-center gap-2 text-xs text-emerald-300">
-                      <Film className="w-4 h-4 shrink-0" />
-                      <span>
-                        Rendered {exportedQuality.toUpperCase()} .{exportedExt} video is ready for download in your asset bundle.
-                      </span>
+                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3.5 sm:p-4 space-y-3.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+                      <div className="flex items-start gap-2 text-xs text-emerald-300">
+                        <Film className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>
+                          <strong className="font-semibold text-white">
+                            {exportedExt === 'mp4'
+                              ? `Phone-Ready ${exportedQuality.toUpperCase()} MP4 (H.264 / AAC)`
+                              : `${exportedQuality.toUpperCase()} .${exportedExt.toUpperCase()} Video`}
+                          </strong>{' '}
+                          {exportedExt === 'mp4'
+                            ? '— plays natively in Phone Gallery, WhatsApp, Instagram, TikTok & Shorts (no VLC needed).'
+                            : '— convert to phone-ready MP4 below for native gallery & social uploads.'}
+                        </span>
+                      </div>
                     </div>
-                    <a
-                      href={exportedVideoUrl}
-                      download={`devcast-short-${exportedQuality}-${Date.now()}.${exportedExt}`}
-                      className="text-xs font-semibold text-white underline underline-offset-4 whitespace-nowrap"
-                    >
-                      Save .{exportedExt}
-                    </a>
+
+                    <video
+                      controls
+                      playsInline
+                      preload="metadata"
+                      src={exportedVideoUrl}
+                      className="w-full max-w-[240px] mx-auto rounded-lg border border-zinc-800 bg-black aspect-9/16 object-contain"
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <a
+                        href={exportedVideoUrl}
+                        download={`devcast-short-${exportedQuality}-${Date.now()}.${exportedExt}`}
+                        className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#32b69f] px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 transition-colors text-center"
+                      >
+                        <Download className="w-4 h-4 shrink-0" />
+                        <span>Save .{exportedExt.toUpperCase()} to Device</span>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleShareOrPostManually()}
+                        className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer text-center"
+                      >
+                        <Share2 className="w-4 h-4 shrink-0 text-indigo-400" />
+                        <span>Share / Post Manually</span>
+                      </button>
+                    </div>
+
+                    {exportedExt === 'webm' && exportedVideoBlob && (
+                      <button
+                        type="button"
+                        disabled={convertingToMp4}
+                        onClick={() => void handleConvertExistingToMp4()}
+                        className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {convertingToMp4 ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Film className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{convertingToMp4 ? 'Converting to Phone MP4...' : 'Convert to Universal Phone MP4 (No VLC)'}</span>
+                      </button>
+                    )}
+
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      Prefer posting yourself? Save the MP4 or tap Share above to upload directly to TikTok, Instagram Reels, YouTube Shorts, WhatsApp, Facebook, or X — automation webhooks below are completely optional.
+                    </p>
+
+                    {manualPostNotice && (
+                      <p className="text-xs text-emerald-300">{manualPostNotice}</p>
+                    )}
                   </div>
                 )}
               </section>
@@ -1977,17 +2093,30 @@ export default function App() {
               posts={scheduledPosts}
               onUpdatePosts={setScheduledPosts}
               onLoadSnapshot={(snapshot) => {
-                setProject(snapshot);
+                const sanitizedBeats: Beat[] = snapshot.beats.map((b, idx) => {
+                  const normalizedType: VisualType = b.visualType === 'code' ? 'code' : 'ai';
+                  const needsImage =
+                    normalizedType === 'ai' && (!b.imageUrl || isLegacyBrokenImageUrl(b.imageUrl));
+                  return {
+                    ...b,
+                    visualType: normalizedType,
+                    imageUrl: needsImage
+                      ? buildFluxImageUrl(b.prompt || '', 101 + idx * 17)
+                      : b.imageUrl,
+                  };
+                });
+                setProject({ ...snapshot, beats: sanitizedBeats });
                 goToStep('scenes');
               }}
             />
           )}
         </div>
 
-        {/* Sticky Live 9:16 Viewport (Always visible on md+; accessible via Preview tab on mobile) */}
-        <div className={`lg:col-span-4 lg:sticky lg:top-22 ${mobilePreview ? 'block' : 'hidden md:block'}`}>
+        {/* Static Live 9:16 Viewport (Pinned on md+ screens while the left editor scrolls independently) */}
+        <div className={`md:col-span-5 lg:col-span-4 md:h-full md:overflow-y-auto md:py-5 md:pr-0.5 min-w-0 ${mobilePreview ? 'block' : 'hidden md:block'}`}>
           <LiveViewport
             project={project}
+            focusedBeat={focusedBeat}
             voiceoverUrl={voiceoverUrl}
             useBrowserSpeech={useBrowserSpeech}
             exportQuality={exportQuality}
@@ -2001,11 +2130,25 @@ export default function App() {
             onUpdateMix={(patch) =>
               setProject((prev) => ({ ...prev, ...patch }))
             }
-            onVideoExported={(videoUrl, thumbUrl, ext, quality) => {
+            onSyncScenesToDuration={(audioSec) =>
+              setProject((prev) => ({
+                ...prev,
+                beats: syncBeatsToAudioDuration(prev.beats, audioSec),
+              }))
+            }
+            onVideoExported={(videoUrl, thumbUrl, ext, quality, videoBlob) => {
               setExportedVideoUrl(videoUrl);
+              setExportedVideoBlob(videoBlob);
               setExportedThumbUrl(thumbUrl);
               setExportedExt(ext);
               setExportedQuality(quality);
+              setManualPostNotice(null);
+              setGenerationStatus(
+                ext === 'mp4'
+                  ? `Exported phone-ready ${quality.toUpperCase()} .MP4 (H.264 / AAC) — play, save, share manually, or schedule below.`
+                  : `Exported ${quality.toUpperCase()} .${ext.toUpperCase()} video — convert to MP4, download, or schedule below.`,
+              );
+              goToStep('publish');
             }}
           />
         </div>

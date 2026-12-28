@@ -5,8 +5,8 @@ A local-first short-form vertical video studio for creating **1080p Full HD** an
 ## Features
 
 - **Topic → Script & Your Script → Video Automation**: Generate a complete storyboard from a short idea, or upload/paste your own script (timestamps from `.srt`/`.vtt` are stripped automatically) to preserve your exact wording and auto-build scenes, visuals, voiceover, and export.
-- **Manual Scene Editor**: Add **AI Image**, **Palette Card**, or **Code Card** scenes anywhere, duplicate, reorder up/down, delete, upload custom images, or pick built-in studio B-roll.
-- **High-Resolution Silent Export**: Export at **720p HD** (`720×1280`), **1080p Full HD** (`1080×1920`), or **4K Ultra HD** (`2160×3840`) at **30fps** or **60fps** in native MP4 (when supported by the browser) or WebM—plus matching high-res cover PNGs. Exporting renders silently offscreen while still recording the full audio mix (voiceover, music, auto-ducking, and SFX) into the output file.
+- **Manual Scene Editor**: Add **AI Image** or **Code Card** scenes anywhere, duplicate, reorder up/down, delete, upload custom images, or pick built-in studio B-roll.
+- **Universal Phone-Ready MP4 Export**: Export at **720p HD** (`720×1280`), **1080p Full HD** (`1080×1920`), or **4K Ultra HD** (`2160×3840`) at **30fps** or **60fps** as universal **H.264 / AAC `+faststart` MP4** (plays natively in Android/iPhone Gallery, WhatsApp, Instagram Reels, TikTok, and YouTube Shorts with no VLC needed) plus direct **Share / Post Manually** support and matching cover PNGs. Exporting renders silently offscreen while recording the full audio mix (voiceover, music, auto-ducking, and SFX).
 - **Sound Studio**: Procedural synth beats (`phonk`, `synthwave`, `lofi`), track preview mixing, auto-ducking, transition SFX (`subdrop`, `whoosh`, `keystroke`), Gemini AI voiceover, microphone recording, and transcription.
 - **Plan & Schedule**: Queue upcoming posts locally (`localStorage`), track countdowns, save reloadable project snapshots, export `.ics` calendar reminders for Android/Google/Apple Calendar, enable in-app browser notifications, and dispatch payloads to **n8n**, **Make**, or **Zapier** webhooks.
 - **Installable Android PWA**: Includes a Web App Manifest, maskable Android icons, Workbox offline caching, and an in-app **Install** button to run full-screen from your Android home screen.
@@ -20,7 +20,8 @@ Before cloning and running locally, make sure you have:
 - **Node.js `20+`** (Node 22 LTS recommended) — [nodejs.org](https://nodejs.org)
 - **npm `9+`** (bundled with Node.js)
 - **Git** — [git-scm.com](https://git-scm.com)
-- A modern **Chromium browser** (Google Chrome, Edge, or Brave) for the best hardware-accelerated 1080p/4K MP4/WebM `MediaRecorder` export and PWA installation support.
+- **FFmpeg** *(recommended for universal phone-ready MP4 export)* — [ffmpeg.org](https://ffmpeg.org) (e.g. `brew install ffmpeg`, `sudo apt install ffmpeg`, or `winget install Gyan.FFmpeg`). Without FFmpeg installed locally, exports fall back cleanly to your browser's native MP4/WebM format.
+- A modern **Chromium browser** (Google Chrome, Edge, or Brave) for the best hardware-accelerated 1080p/4K `MediaRecorder` export and PWA installation support.
 
 Check your versions in a terminal:
 
@@ -197,7 +198,7 @@ DevCast Studio is packaged as an installable **Progressive Web App (PWA)** (it r
 
 - **API routes return `503 GEMINI_API_KEY is not configured`**: Confirm `.env` exists in the project root (next to `package.json`), has a valid `GEMINI_API_KEY=...`, and restart `npm run dev`.
 - **4K export fails or runs slowly**: 4K (`2160×3840`) encoding uses substantial GPU/RAM. Switch to **1080p Full HD (30fps)** on laptops or phones with lower encoder memory.
-- **Export downloads `.webm` instead of `.mp4`**: Some browsers do not expose `video/mp4` H.264 in `MediaRecorder`. DevCast automatically selects the best native codec supported by your browser (preferring MP4/H.264 first, then VP9 WebM).
+- **Export downloads `.webm` instead of `.mp4`**: Ensure **FFmpeg** is installed and on your `PATH` (check `/api/health` → `"ffmpegAvailable": true`) and keep **Universal Phone MP4 (H.264)** enabled in the Export panel. When FFmpeg is present, DevCast automatically transcodes browser WebM/fragmented recordings into standard H.264 (`yuv420p`) + AAC `+faststart` `.mp4` files playable directly on phones and social platforms.
 - **Scheduled posts and background publishing**: All drafts, projects, growth logs, and schedules are stored locally in your browser (`localStorage` + `IndexedDB`). Use **Reminder (.ics)** for phone calendar alerts when the app is closed, or attach a public `https://` webhook URL (**n8n**, **Make**, or **Zapier**) for automated publishing workflows.
 - **Localhost webhooks blocked**: For security (SSRF protection), `/api/webhook/dispatch` only dispatches to public `http`/`https` hostnames—private IPs and `localhost` targets are rejected.
 - **Port 3000 already in use**: Close the other process using port `3000` or start with `PORT=3001 npm run dev`.

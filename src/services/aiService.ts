@@ -9,11 +9,75 @@ import type {
   ImageStyle,
   MusicVibe,
   PublishMetadata,
-  ScenePalette,
   SfxType,
   StudioProject,
+  TransitionType,
   VisualType,
 } from '../types/studio';
+
+export const TRANSITION_OPTIONS: Array<{ id: TransitionType; label: string }> = [
+  { id: 'zoom', label: 'Zoom Punch' },
+  { id: 'crossfade', label: 'Crossfade' },
+  { id: 'slide-left', label: 'Slide Left' },
+  { id: 'slide-up', label: 'Slide Up' },
+  { id: 'flash', label: 'Flash Reveal' },
+  { id: 'glitch', label: 'Glitch Cut' },
+  { id: 'cut', label: 'Hard Cut' },
+];
+
+export function autoPairTransitionsAndSfx(
+  beats: Beat[],
+  preset: 'editorial' | 'dynamic' | 'tech',
+): Beat[] {
+  return beats.map((beat, idx) => {
+    let transition: TransitionType = 'crossfade';
+    let sfx: SfxType = 'whoosh';
+
+    if (preset === 'editorial') {
+      if (idx === 0) {
+        transition = 'zoom';
+        sfx = 'subdrop';
+      } else if (beat.visualType === 'code') {
+        transition = 'crossfade';
+        sfx = 'keystroke';
+      } else if (idx === beats.length - 1) {
+        transition = 'crossfade';
+        sfx = 'none';
+      } else {
+        transition = idx % 2 === 0 ? 'crossfade' : 'slide-up';
+        sfx = 'whoosh';
+      }
+    } else if (preset === 'dynamic') {
+      if (idx === 0) {
+        transition = 'zoom';
+        sfx = 'subdrop';
+      } else if (beat.visualType === 'code') {
+        transition = 'glitch';
+        sfx = 'keystroke';
+      } else if (idx === beats.length - 1) {
+        transition = 'flash';
+        sfx = 'subdrop';
+      } else {
+        transition = idx % 2 === 1 ? 'slide-left' : 'zoom';
+        sfx = transition === 'zoom' ? 'subdrop' : 'whoosh';
+      }
+    } else {
+      // tech
+      if (idx === 0) {
+        transition = 'flash';
+        sfx = 'subdrop';
+      } else if (beat.visualType === 'code') {
+        transition = 'glitch';
+        sfx = 'keystroke';
+      } else {
+        transition = idx % 2 === 1 ? 'slide-left' : 'zoom';
+        sfx = transition === 'zoom' ? 'subdrop' : 'whoosh';
+      }
+    }
+
+    return { ...beat, transition, sfx };
+  });
+}
 
 export const IMAGE_STYLE_OPTIONS: Array<{ id: ImageStyle; label: string }> = [
   { id: 'freeform', label: 'Freeform (Your Prompt)' },
@@ -257,14 +321,11 @@ interface RawAiBeat {
   narration?: string;
   visualType?: string;
   visualReason?: string;
+  visualKeywords?: string;
   imageStyle?: string;
   prompt?: string;
-  palette?: {
-    moodName?: string;
-    colors?: string[];
-    headline?: string;
-  };
   codeSnippet?: string;
+  transition?: string;
   sfx?: string;
 }
 
@@ -300,9 +361,8 @@ const VALID_STYLES = new Set<ImageStyle>([
 
 const VALID_VOICES = new Set<GeminiVoiceName>(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
 
-function normalizeVisualType(val: string | undefined, idx: number): VisualType {
-  if (val === 'ai' || val === 'palette' || val === 'code') return val;
-  return idx % 2 === 0 ? 'ai' : 'palette';
+function normalizeVisualType(val: string | undefined): VisualType {
+  return val === 'code' ? 'code' : 'ai';
 }
 
 function normalizeImageStyle(val: string | undefined): ImageStyle {
@@ -312,35 +372,37 @@ function normalizeImageStyle(val: string | undefined): ImageStyle {
   return 'freeform';
 }
 
-function normalizePalette(
-  raw: RawAiBeat['palette'],
-  fallbackHeadline: string,
+const VALID_TRANSITIONS = new Set<TransitionType>([
+  'cut',
+  'crossfade',
+  'zoom',
+  'slide-left',
+  'slide-up',
+  'flash',
+  'glitch',
+]);
+
+function normalizeTransition(
+  val: string | undefined,
+  visualType: VisualType,
   idx: number,
-): ScenePalette {
-  const defaultPalettes: ScenePalette[] = [
-    { moodName: 'Warm Editorial', colors: ['#1c1917', '#44403c', '#f59e0b', '#fef3c7'], headline: fallbackHeadline },
-    { moodName: 'Coastal Daylight', colors: ['#f8fafc', '#cbd5e1', '#0284c7', '#f97316'], headline: fallbackHeadline },
-    { moodName: 'Studio Forest', colors: ['#0f172a', '#1e293b', '#10b981', '#e2e8f0'], headline: fallbackHeadline },
-    { moodName: 'Soft Terracotta', colors: ['#fef2f2', '#fed7aa', '#c2410c', '#292524'], headline: fallbackHeadline },
-  ];
-  const fallback = defaultPalettes[idx % defaultPalettes.length];
-  const colors = Array.isArray(raw?.colors)
-    ? raw.colors.filter((c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.trim())).map((c) => c.trim()).slice(0, 4)
-    : [];
-  return {
-    moodName: raw?.moodName?.trim() || fallback.moodName,
-    colors: colors.length >= 3 ? colors : fallback.colors,
-    headline: raw?.headline?.trim() || fallbackHeadline.slice(0, 48),
-  };
+): TransitionType {
+  if (val && VALID_TRANSITIONS.has(val as TransitionType)) {
+    return val as TransitionType;
+  }
+  if (idx === 0) return 'zoom';
+  if (visualType === 'code') return 'glitch';
+  return idx % 2 === 1 ? 'slide-left' : 'crossfade';
 }
 
-function normalizeSfx(val: string | undefined, idx: number): SfxType {
+function normalizeSfx(val: string | undefined, idx: number, transition?: TransitionType): SfxType {
   if (val === 'none' || val === 'subdrop' || val === 'whoosh' || val === 'keystroke') {
     return val;
   }
-  if (idx === 0) return 'subdrop';
-  if (idx % 2 === 1) return 'whoosh';
-  return 'keystroke';
+  if (idx === 0 || transition === 'zoom' || transition === 'flash') return 'subdrop';
+  if (transition === 'glitch') return 'keystroke';
+  if (transition === 'slide-left' || transition === 'slide-up' || transition === 'crossfade') return 'whoosh';
+  return 'none';
 }
 
 function normalizeVibe(val: string | undefined, angle: ContentAngle): MusicVibe {
@@ -360,6 +422,16 @@ function normalizeRecommendation(
     : 'Kore';
   return {
     recommendedSearch: raw.recommendedSearch.trim(),
+    genreLabel: raw.genreLabel?.trim() || undefined,
+    targetBpm: Number.isFinite(Number(raw.targetBpm))
+      ? Math.max(60, Math.min(180, Math.round(Number(raw.targetBpm))))
+      : undefined,
+    trendingQueries: Array.isArray(raw.trendingQueries)
+      ? raw.trendingQueries.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).slice(0, 4)
+      : undefined,
+    creatorStyles: Array.isArray(raw.creatorStyles)
+      ? raw.creatorStyles.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 3)
+      : undefined,
     vibeReason: raw.vibeReason.trim(),
     recommendedVoice: voice,
     voicePersona: raw.voicePersona?.trim() || 'Clear, engaging creator narration',
@@ -417,29 +489,28 @@ function normalizeAiPayload(
         const prompt =
           b.prompt?.trim() ||
           'Editorial vertical 9:16 visual capturing the core subject with natural lighting and crisp composition';
-        const visualType = normalizeVisualType(b.visualType, idx);
+        const visualType = normalizeVisualType(b.visualType);
+        const transition = normalizeTransition(b.transition, visualType, idx);
         const narration = b.narration?.trim() || 'Watch closely how this unfolds.';
-        const fallbackHeadline = narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 6).join(' ') || 'Key Takeaway';
         return {
           id: `beat-${Date.now()}-${idx}`,
-          duration: Math.max(3, Math.min(12, Number(b.duration) || 5)),
+          duration: Math.max(2, Math.min(14, Number(b.duration) || 5)),
           narration,
           visualType,
           visualReason:
             b.visualReason?.trim() ||
             (visualType === 'code'
               ? 'Code card highlights the exact implementation cleanly.'
-              : visualType === 'palette'
-                ? 'Editorial palette card creates visual contrast and spotlights the core idea.'
-                : 'Generated scene image anchors attention on the subject.'),
+              : 'Generated scene image anchors attention on the subject.'),
+          visualKeywords: b.visualKeywords?.trim() || undefined,
           imageStyle: normalizeImageStyle(b.imageStyle),
           prompt,
-          palette: normalizePalette(b.palette, fallbackHeadline, idx),
           codeSnippet:
             visualType === 'code'
               ? b.codeSnippet?.trim() || `// Core logic\nexport function run() {\n  return true;\n}`
               : b.codeSnippet?.trim() || '',
-          sfx: normalizeSfx(b.sfx, idx),
+          transition,
+          sfx: normalizeSfx(b.sfx, idx, transition),
           imageUrl:
             visualType === 'ai'
               ? buildFluxImageUrl(prompt, 100 + idx * 17, pollinationsKey)
@@ -730,7 +801,7 @@ function buildLocalScriptStoryboard(
     const words = narration.split(/\s+/).filter(Boolean).length;
     const duration = Math.max(3, Math.min(12, Math.round(words / 2.5) || 4));
     const hasCodeHint = /```|const |function |SELECT |npm |import |=>/i.test(narration);
-    const visualType: VisualType = hasCodeHint ? 'code' : idx % 2 === 0 ? 'ai' : 'palette';
+    const visualType: VisualType = hasCodeHint ? 'code' : 'ai';
     const headline = narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 6).join(' ') || `Scene ${idx + 1}`;
     const prompt = `Editorial vertical 9:16 visual illustrating: ${headline}. Crisp lighting, expressive composition, no embedded text.`;
     return {
@@ -741,12 +812,9 @@ function buildLocalScriptStoryboard(
       visualReason:
         visualType === 'code'
           ? 'Code card highlights the technical snippet referenced in this line.'
-          : visualType === 'palette'
-            ? 'Palette headline card creates clean pacing and emphasizes your wording.'
-            : 'Bespoke scene visual reinforces the spoken idea.',
+          : 'Bespoke scene visual reinforces the spoken idea.',
       imageStyle: 'cinematic',
       prompt,
-      palette: normalizePalette(undefined, headline, idx),
       codeSnippet: hasCodeHint ? narration.slice(0, 240) : '',
       sfx: idx === 0 ? 'subdrop' : idx % 2 === 1 ? 'whoosh' : 'none',
       imageUrl: visualType === 'ai' ? buildFluxImageUrl(prompt, 300 + idx * 19, pollinationsKey) : undefined,

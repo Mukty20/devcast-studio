@@ -1,4 +1,4 @@
-export type VisualType = 'ai' | 'palette' | 'code';
+export type VisualType = 'ai' | 'code';
 
 export type ImageStyle =
   | 'freeform'
@@ -17,6 +17,15 @@ export type ImageStyle =
 export type ImageEngine = 'auto' | 'pollinations' | 'cloudflare' | 'gemini-svg';
 
 export type SfxType = 'none' | 'subdrop' | 'whoosh' | 'keystroke';
+
+export type TransitionType =
+  | 'cut'
+  | 'crossfade'
+  | 'zoom'
+  | 'slide-left'
+  | 'slide-up'
+  | 'flash'
+  | 'glitch';
 
 export type MusicVibe = 'phonk' | 'synthwave' | 'lofi';
 
@@ -41,25 +50,20 @@ export interface HookOption {
   text: string;
 }
 
-export interface ScenePalette {
-  moodName: string;
-  colors: string[];
-  headline: string;
-}
-
 export interface Beat {
   id: string;
   duration: number;
   narration: string;
   visualType: VisualType;
   visualReason?: string;
+  visualKeywords?: string;
   prompt: string;
   codeSnippet: string;
   sfx: SfxType;
+  transition?: TransitionType;
   imageUrl?: string;
   imageStyle?: ImageStyle;
   negativePrompt?: string;
-  palette?: ScenePalette;
 }
 
 export interface MusicTrack {
@@ -77,6 +81,10 @@ export interface AudioRecommendation {
   vibeReason: string;
   voicePersona: string;
   voiceRate: number;
+  genreLabel?: string;
+  targetBpm?: number;
+  trendingQueries?: string[];
+  creatorStyles?: string[];
   recommendedVoice?: GeminiVoiceName;
   recommendedMusicVibe?: MusicVibe;
   suggestedDuckLevel?: number;

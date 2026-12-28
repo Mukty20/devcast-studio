@@ -228,176 +228,29 @@ function drawCodeCardVisual(
   ctx.restore();
 }
 
-function getRelativeLuminance(hex: string): number {
-  const clean = hex.replace('#', '');
-  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return 0.1;
-  const r = parseInt(clean.slice(0, 2), 16) / 255;
-  const g = parseInt(clean.slice(2, 4), 16) / 255;
-  const b = parseInt(clean.slice(4, 6), 16) / 255;
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function wrapLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  maxLines: number,
-): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let current = '';
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      current = word;
-      if (lines.length === maxLines - 1) break;
-    }
-  }
-  if (current && lines.length < maxLines) lines.push(current);
-  return lines;
-}
-
-function drawPaletteCardVisual(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  beat: Beat,
-  progress: number,
-): void {
-  const rawColors = beat.palette?.colors?.filter((c) => /^#[0-9a-fA-F]{6}$/.test(c)) ?? [];
-  const colors = rawColors.length >= 3 ? rawColors : ['#0f172a', '#1e293b', '#6366f1', '#10b981'];
-  const c0 = colors[0];
-  const c1 = colors[1] ?? c0;
-  const c2 = colors[2] ?? '#6366f1';
-  const c3 = colors[3] ?? c2;
-
-  const isLight = getRelativeLuminance(c0) > 0.52;
-  const fgPrimary = isLight ? '#0f172a' : '#f8fafc';
-  const fgSecondary = isLight ? 'rgba(15, 23, 42, 0.72)' : 'rgba(248, 250, 252, 0.72)';
-  const cardFill = isLight ? 'rgba(255, 255, 255, 0.62)' : 'rgba(9, 9, 11, 0.42)';
-  const cardBorder = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.16)';
-
-  // Atmospheric gradient backdrop using the scene palette
-  const bg = ctx.createLinearGradient(0, 0, width, height);
-  bg.addColorStop(0, c0);
-  bg.addColorStop(0.55, c1);
-  bg.addColorStop(1, c0);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, height);
-
-  // Slowly drifting ambient orbs for life
-  const driftX = Math.sin(progress * Math.PI * 2) * 28;
-  const driftY = Math.cos(progress * Math.PI * 2) * 18;
-
-  const orb1 = ctx.createRadialGradient(
-    width * 0.28 + driftX,
-    height * 0.3 + driftY,
-    20,
-    width * 0.28 + driftX,
-    height * 0.3 + driftY,
-    260,
-  );
-  orb1.addColorStop(0, `${c2}aa`);
-  orb1.addColorStop(1, `${c2}00`);
-  ctx.fillStyle = orb1;
-  ctx.fillRect(0, 0, width, height);
-
-  const orb2 = ctx.createRadialGradient(
-    width * 0.75 - driftX,
-    height * 0.58 - driftY,
-    20,
-    width * 0.75 - driftX,
-    height * 0.58 - driftY,
-    260,
-  );
-  orb2.addColorStop(0, `${c3}99`);
-  orb2.addColorStop(1, `${c3}00`);
-  ctx.fillStyle = orb2;
-  ctx.fillRect(0, 0, width, height);
-
-  // Subtle architectural frame grid
-  drawSubtleGrid(ctx, width, height, isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(255, 255, 255, 0.05)');
-
-  // Editorial Palette Card
-  const cardX = 36;
-  const cardY = 148;
-  const cardW = width - 72;
-  const cardH = 472;
-
-  ctx.save();
-  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 24);
-  ctx.fillStyle = cardFill;
-  ctx.fill();
-  ctx.strokeStyle = cardBorder;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Mood label
-  const moodLabel = (beat.palette?.moodName || 'SCENE PALETTE').toUpperCase();
-  ctx.fillStyle = fgSecondary;
-  ctx.font = '600 13px "JetBrains Mono", monospace';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText(moodLabel, cardX + 28, cardY + 28);
-
-  // Swatch bar strip
-  const displaySwatches = colors.slice(0, 4);
-  const swatchGap = 12;
-  const swatchW = (cardW - 56 - swatchGap * (displaySwatches.length - 1)) / displaySwatches.length;
-  const swatchY = cardY + 66;
-  const swatchH = 92;
-
-  displaySwatches.forEach((hex, idx) => {
-    const sx = cardX + 28 + idx * (swatchW + swatchGap);
-    drawRoundedRect(ctx, sx, swatchY, swatchW, swatchH, 14);
-    ctx.fillStyle = hex;
-    ctx.fill();
-    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.18)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = fgSecondary;
-    ctx.font = '500 11px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText(hex.toUpperCase(), sx + swatchW / 2, swatchY + swatchH + 8);
-  });
-
-  // Accent divider
-  ctx.fillStyle = c2;
-  ctx.fillRect(cardX + 28, cardY + 210, 56, 4);
-
-  // Focal editorial headline
-  const headline = (beat.palette?.headline || beat.narration || 'Key Insight').trim();
-  ctx.fillStyle = fgPrimary;
-  ctx.font = '800 34px "Plus Jakarta Sans", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  const headlineLines = wrapLines(ctx, headline, cardW - 56, 4);
-  headlineLines.forEach((line, idx) => {
-    ctx.fillText(line, cardX + 28, cardY + 236 + idx * 44);
-  });
-
-  ctx.restore();
-
-  // Soft bottom readability vignette for subtitles
-  const bottomGrad = ctx.createLinearGradient(0, height * 0.62, 0, height);
-  bottomGrad.addColorStop(0, 'rgba(9, 9, 11, 0)');
-  bottomGrad.addColorStop(1, isLight ? 'rgba(9, 9, 11, 0.42)' : 'rgba(9, 9, 11, 0.72)');
-  ctx.fillStyle = bottomGrad;
-  ctx.fillRect(0, height * 0.62, width, height * 0.38);
-}
-
 function getCaptionChunk(narration: string, progress: number): string {
   const words = narration.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return '';
-  const chunkCount = Math.max(1, Math.ceil(words.length / 4));
-  const chunkIndex = Math.min(chunkCount - 1, Math.floor(progress * chunkCount));
-  const start = chunkIndex * 4;
-  return words.slice(start, start + 4).join(' ');
+  const chunks: string[] = [];
+  for (let i = 0; i < words.length; i += 4) {
+    chunks.push(words.slice(i, i + 4).join(' '));
+  }
+  if (chunks.length === 1) return chunks[0];
+
+  // Weight each chunk by spoken length + punctuation pause so captions track real speech closely
+  const weights = chunks.map((chunk) => {
+    const cleanLen = chunk.replace(/\s+/g, '').length;
+    const pause = (chunk.match(/[.!?]/g)?.length ?? 0) * 6 + (chunk.match(/[,;:—–-]/g)?.length ?? 0) * 3;
+    return Math.max(4, cleanLen + pause);
+  });
+  const totalWeight = weights.reduce((s, w) => s + w, 0) || 1;
+  const target = Math.max(0, Math.min(0.9999, progress)) * totalWeight;
+  let acc = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    acc += weights[i];
+    if (target <= acc) return chunks[i];
+  }
+  return chunks[chunks.length - 1];
 }
 
 function drawWrappedTextLines(
@@ -423,6 +276,72 @@ function drawWrappedTextLines(
 
 const LOGICAL_WIDTH = 540;
 const LOGICAL_HEIGHT = 960;
+const TRANSITION_DURATION_SEC = 0.42;
+
+let prevLayerCanvas: HTMLCanvasElement | null = null;
+let currLayerCanvas: HTMLCanvasElement | null = null;
+
+function getLayerCanvas(which: 'prev' | 'curr', width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  let canvas = which === 'prev' ? prevLayerCanvas : currLayerCanvas;
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    if (which === 'prev') prevLayerCanvas = canvas;
+    else currLayerCanvas = canvas;
+  }
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  return canvas;
+}
+
+function easeOutCubic(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return 1 - (1 - clamped) ** 3;
+}
+
+function drawBeatBackground(
+  ctx: CanvasRenderingContext2D,
+  lWidth: number,
+  lHeight: number,
+  beat: Beat,
+  progress: number,
+  imageCache: Map<string, HTMLImageElement>,
+): void {
+  if (beat.visualType === 'code') {
+    drawCodeCardVisual(ctx, lWidth, lHeight, beat.codeSnippet);
+    return;
+  }
+  const cachedImg = beat.imageUrl ? imageCache.get(beat.imageUrl) : undefined;
+  if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+    const zoom = 1 + progress * 0.08;
+    const imgAspect = cachedImg.naturalWidth / cachedImg.naturalHeight;
+    const canvasAspect = lWidth / lHeight;
+
+    let drawW = lWidth;
+    let drawH = lHeight;
+    if (imgAspect > canvasAspect) {
+      drawH = lHeight * zoom;
+      drawW = drawH * imgAspect;
+    } else {
+      drawW = lWidth * zoom;
+      drawH = drawW / imgAspect;
+    }
+    const dx = (lWidth - drawW) / 2;
+    const dy = (lHeight - drawH) / 2;
+    ctx.drawImage(cachedImg, dx, dy, drawW, drawH);
+
+    const vignette = ctx.createLinearGradient(0, lHeight * 0.45, 0, lHeight);
+    vignette.addColorStop(0, 'rgba(9, 9, 11, 0)');
+    vignette.addColorStop(0.55, 'rgba(9, 9, 11, 0.55)');
+    vignette.addColorStop(1, 'rgba(9, 9, 11, 0.92)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, lWidth, lHeight);
+  } else {
+    drawProceduralFallbackVisual(ctx, lWidth, lHeight, progress);
+  }
+}
 
 export function renderFrameToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -433,6 +352,8 @@ export function renderFrameToCanvas(
   totalProgress: number,
   captionStyle: CaptionStyle,
   imageCache: Map<string, HTMLImageElement>,
+  prevBeat?: Beat | null,
+  localElapsedSec?: number,
 ): void {
   const scaleX = width / LOGICAL_WIDTH;
   const scaleY = height / LOGICAL_HEIGHT;
@@ -446,39 +367,86 @@ export function renderFrameToCanvas(
   const lWidth = LOGICAL_WIDTH;
   const lHeight = LOGICAL_HEIGHT;
 
-  if (beat.visualType === 'code') {
-    drawCodeCardVisual(ctx, lWidth, lHeight, beat.codeSnippet);
-  } else if (beat.visualType === 'palette') {
-    drawPaletteCardVisual(ctx, lWidth, lHeight, beat, progress);
-  } else {
-    const cachedImg = beat.imageUrl ? imageCache.get(beat.imageUrl) : undefined;
-    if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
-      const zoom = 1 + progress * 0.08;
-      const imgAspect = cachedImg.naturalWidth / cachedImg.naturalHeight;
-      const canvasAspect = lWidth / lHeight;
+  const transition = beat.transition ?? 'crossfade';
+  const elapsedInBeat = typeof localElapsedSec === 'number' ? localElapsedSec : progress * beat.duration;
+  const inTransition =
+    Boolean(prevBeat) &&
+    transition !== 'cut' &&
+    elapsedInBeat >= 0 &&
+    elapsedInBeat < TRANSITION_DURATION_SEC;
 
-      let drawW = lWidth;
-      let drawH = lHeight;
-      if (imgAspect > canvasAspect) {
-        drawH = lHeight * zoom;
-        drawW = drawH * imgAspect;
-      } else {
-        drawW = lWidth * zoom;
-        drawH = drawW / imgAspect;
+  if (inTransition && prevBeat) {
+    const rawT = Math.max(0, Math.min(1, elapsedInBeat / TRANSITION_DURATION_SEC));
+    const t = easeOutCubic(rawT);
+    const prevCanvas = getLayerCanvas('prev', lWidth, lHeight);
+    const currCanvas = getLayerCanvas('curr', lWidth, lHeight);
+    const prevCtx = prevCanvas?.getContext('2d');
+    const currCtx = currCanvas?.getContext('2d');
+
+    if (prevCanvas && currCanvas && prevCtx && currCtx) {
+      prevCtx.clearRect(0, 0, lWidth, lHeight);
+      currCtx.clearRect(0, 0, lWidth, lHeight);
+      drawBeatBackground(prevCtx, lWidth, lHeight, prevBeat, 1, imageCache);
+      drawBeatBackground(currCtx, lWidth, lHeight, beat, progress, imageCache);
+
+      if (transition === 'crossfade') {
+        ctx.drawImage(prevCanvas, 0, 0);
+        ctx.save();
+        ctx.globalAlpha = t;
+        ctx.drawImage(currCanvas, 0, 0);
+        ctx.restore();
+      } else if (transition === 'zoom') {
+        const outScale = 1 + t * 0.14;
+        ctx.save();
+        ctx.globalAlpha = 1 - t;
+        ctx.translate(lWidth / 2, lHeight / 2);
+        ctx.scale(outScale, outScale);
+        ctx.drawImage(prevCanvas, -lWidth / 2, -lHeight / 2);
+        ctx.restore();
+
+        const inScale = 1.16 - t * 0.16;
+        ctx.save();
+        ctx.globalAlpha = t;
+        ctx.translate(lWidth / 2, lHeight / 2);
+        ctx.scale(inScale, inScale);
+        ctx.drawImage(currCanvas, -lWidth / 2, -lHeight / 2);
+        ctx.restore();
+      } else if (transition === 'slide-left') {
+        const offset = t * lWidth;
+        ctx.drawImage(prevCanvas, -offset, 0);
+        ctx.drawImage(currCanvas, lWidth - offset, 0);
+      } else if (transition === 'slide-up') {
+        const offset = t * lHeight;
+        ctx.drawImage(prevCanvas, 0, -offset);
+        ctx.drawImage(currCanvas, 0, lHeight - offset);
+      } else if (transition === 'flash') {
+        ctx.drawImage(rawT < 0.45 ? prevCanvas : currCanvas, 0, 0);
+        const flashAlpha = Math.sin(rawT * Math.PI) * 0.85;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, lWidth, lHeight);
+        ctx.restore();
+      } else if (transition === 'glitch') {
+        ctx.drawImage(rawT < 0.5 ? prevCanvas : currCanvas, 0, 0);
+        const intensity = Math.sin(rawT * Math.PI);
+        const slices = 6;
+        for (let s = 0; s < slices; s++) {
+          const sy = Math.floor((lHeight / slices) * s);
+          const sh = Math.ceil(lHeight / slices);
+          const shift = Math.sin(rawT * 34 + s * 2.1) * 28 * intensity;
+          const src = s % 2 === 0 ? currCanvas : prevCanvas;
+          ctx.drawImage(src, 0, sy, lWidth, sh, shift, sy, lWidth, sh);
+        }
+        ctx.save();
+        ctx.fillStyle = `rgba(99, 102, 241, ${(intensity * 0.22).toFixed(3)})`;
+        ctx.fillRect(0, 0, lWidth, lHeight);
+        ctx.restore();
       }
-      const dx = (lWidth - drawW) / 2;
-      const dy = (lHeight - drawH) / 2;
-      ctx.drawImage(cachedImg, dx, dy, drawW, drawH);
-
-      const vignette = ctx.createLinearGradient(0, lHeight * 0.45, 0, lHeight);
-      vignette.addColorStop(0, 'rgba(9, 9, 11, 0)');
-      vignette.addColorStop(0.55, 'rgba(9, 9, 11, 0.55)');
-      vignette.addColorStop(1, 'rgba(9, 9, 11, 0.92)');
-      ctx.fillStyle = vignette;
-      ctx.fillRect(0, 0, lWidth, lHeight);
     } else {
-      drawProceduralFallbackVisual(ctx, lWidth, lHeight, progress);
+      drawBeatBackground(ctx, lWidth, lHeight, beat, progress, imageCache);
     }
+  } else {
+    drawBeatBackground(ctx, lWidth, lHeight, beat, progress, imageCache);
   }
 
   // Top progress bar (6px, #6366f1)
