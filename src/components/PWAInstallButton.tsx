@@ -24,8 +24,8 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
         title="Install DevCast Studio on Android, iPhone, or Desktop"
         className={`inline-flex items-center justify-center gap-1.5 rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
           isInstallable
-            ? 'border-[#32b69f]/60 bg-[#32b69f]/15 text-[#5ce1ca] hover:bg-[#32b69f]/25'
-            : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+            ? 'border-[#3b82f6]/60 bg-[#3b82f6]/15 text-[#dbeafe] hover:bg-[#3b82f6]/25'
+            : 'border-[#232c3b] bg-[#171e2a] text-[#e2e8f0] hover:bg-[#1e2736]'
         } ${compact ? 'px-2.5 py-1.5 text-xs font-medium' : 'px-3 py-1.5 md:py-2 text-xs font-medium'}`}
       >
         {isInstallable ? (
@@ -45,7 +45,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
           onClick={() => setShowGuide(false)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#111116] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm rounded-2xl border border-[#232c3b] bg-[#11161f] p-5 space-y-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -53,33 +53,33 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
                 <img
                   src="/pwa-192x192.png"
                   alt="DevCast Studio app icon"
-                  className="w-10 h-10 rounded-xl border border-zinc-800 shrink-0"
+                  className="w-10 h-10 rounded-xl border border-[#232c3b] shrink-0"
                 />
                 <div>
                   <h3 className="text-sm font-semibold text-white">Install DevCast Studio</h3>
-                  <p className="text-xs text-zinc-400">Run full-screen like a native mobile app</p>
+                  <p className="text-xs text-[#94a3b8]">Run full-screen like a native mobile app</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
                 aria-label="Close install guide"
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                className="p-1.5 rounded-lg text-[#94a3b8] hover:text-white hover:bg-[#1e2736] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {isIOS ? (
-              <ol className="space-y-2 text-xs text-zinc-300 leading-relaxed list-decimal list-inside">
+              <ol className="space-y-2 text-xs text-[#cbd5e1] leading-relaxed list-decimal list-inside">
                 <li>Tap the <strong className="text-white">Share</strong> icon in Safari&apos;s toolbar.</li>
                 <li>Scroll down and tap <strong className="text-white">Add to Home Screen</strong>.</li>
                 <li>Tap <strong className="text-white">Add</strong> to launch DevCast Studio full-screen.</li>
               </ol>
             ) : (
-              <div className="space-y-3 text-xs text-zinc-300 leading-relaxed">
-                <p className="text-zinc-400">
-                  Install directly on <strong className="text-zinc-200">Android</strong> (no Play Store required):
+              <div className="space-y-3 text-xs text-[#cbd5e1] leading-relaxed">
+                <p className="text-[#94a3b8]">
+                  Install directly on <strong className="text-[#e2e8f0]">Android</strong> (no Play Store required):
                 </p>
                 <ol className="space-y-2 list-decimal list-inside">
                   <li>Open this app URL in <strong className="text-white">Google Chrome</strong> on Android.</li>
@@ -88,7 +88,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
                   <li>Launch <strong className="text-white">DevCast</strong> from your Android app drawer with full offline shell caching.</li>
                 </ol>
                 {!isAndroid && (
-                  <p className="text-[11px] text-zinc-500 pt-1">
+                  <p className="text-[11px] text-[#64748b] pt-1">
                     On desktop Chrome/Edge, click the install icon inside the address bar.
                   </p>
                 )}

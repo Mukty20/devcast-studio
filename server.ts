@@ -451,11 +451,27 @@ async function startServer() {
 
       const rawInput = typeof req.body?.rawInput === "string" ? req.body.rawInput.trim() : "";
       const angle = typeof req.body?.angle === "string" ? req.body.angle : "breakdown";
+      const requestedDur = Number(req.body?.targetDurationSec);
+      const targetDurationSec = requestedDur === 35 ? 35 : requestedDur === 85 ? 85 : 60;
+      const outroStyle = typeof req.body?.outroStyle === "string" ? req.body.outroStyle : "follow-question";
+      const customOutro = typeof req.body?.customOutro === "string" ? req.body.customOutro.trim().slice(0, 220) : "";
 
       if (!rawInput || rawInput.length < 3) {
         res.status(400).json({ error: "Please enter a topic, story, commit note, or code snippet." });
         return;
       }
+
+      const sceneCount = targetDurationSec === 35 ? 6 : targetDurationSec === 85 ? 11 : 8;
+      const durRange = targetDurationSec === 35 ? "32 to 42" : targetDurationSec === 85 ? "75 to 95" : "55 to 70";
+      const wordsPerBeat = targetDurationSec === 35 ? "16-24" : targetDurationSec === 85 ? "20-30" : "18-26";
+      const outroGuidance =
+        outroStyle === "custom" && customOutro
+          ? `Use this exact closing spirit/CTA as the final spoken line: "${customOutro}".`
+          : outroStyle === "save-part2"
+            ? "End with a memorable closing line that encourages viewers to save this video and comment 'Part 2' if they want the next chapter, plus a crisp follow prompt."
+            : outroStyle === "bold-verdict"
+              ? "End with a confident final verdict on the story, a sharp debate question for the comments, and a memorable follow line."
+              : "End with a unique, topic-specific closing reflection, a warm question asking viewers what they think in the comments, and a natural 'follow for more' line.";
 
       const angleDescription =
         angle === "build"
@@ -473,23 +489,29 @@ User Topic / Input:
 ${rawInput.slice(0, 6000)}
 """
 
-Deliver a deeply engaging, high-retention 26 to 38 second vertical video blueprint with:
+Deliver a COMPLETE, deeply engaging, high-retention ${durRange} second vertical video blueprint with ZERO unfinished thoughts or abrupt endings:
 
 1. **hooks** (exactly 3 distinct options under 14 words each):
    - Different psychological triggers (e.g. "Curiosity Gap", "Bold Proof", "Contrarian Hook", "Visual Story").
    - Concrete, specific to the topic, zero generic fluff or clickbait clichés.
 
-2. **beats** (exactly 5 timed scenes forming a rich story arc):
-   - Beat 1 (Hook, 4-5s): Pattern interrupt + clear stake.
-   - Beat 2 (Tension / Context, 5-7s): Why most people get this wrong or why it matters right now.
-   - Beat 3 (Core Mechanism / Proof, 6-8s): Concrete depth—numbers, steps, vivid analogy, or real code if coding topic.
-   - Beat 4 (Aha / Payoff, 5-7s): Memorable twist, visual comparison, or practical takeaway.
-   - Beat 5 (Close / CTA, 4-5s): Sharp final line + subtle comment/save trigger.
+2. **beats** (exactly ${sceneCount} timed scenes forming a FULL beginning-middle-resolution-outro story arc totaling ~${targetDurationSec} seconds):
+   - Beat 1 (Hook, 5-6s): Pattern interrupt + clear stake that grabs immediate attention.
+   - Middle Beats (Beats 2 through ${sceneCount - 2}, 6-9s each): Build real storytelling depth—tension, context, concrete proof/examples, vivid analogies, turning point, or real code if coding topic. Never rush or skip steps!
+   - Beat ${sceneCount - 1} (Story Resolution / Payoff, 6-8s): Tie the entire story together clearly so the viewer feels rewarded and fully understands the answer/twist.
+   - Beat ${sceneCount} (Signature Outro / CTA, 5-7s): A dedicated, UNIQUE closer tailored directly to this specific story (never bland boilerplate). ${outroGuidance}
+   - CRITICAL COMPLETION RULE: EVERY single beat's narration MUST be complete, polished, grammatically finished spoken sentences ending in proper punctuation (., !, or ?). NEVER cut off mid-sentence!
    - For each beat:
-     - **narration**: 16-26 natural, conversational, punchy spoken words with strong rhythm and real depth.
+     - **narration**: ${wordsPerBeat} natural, conversational, complete spoken words with strong rhythm and real depth.
      - **visualType**: Intelligently choose the BEST fit for that exact beat from:
-       - "ai": Best for storytelling, hooks, payoffs, concepts, objects, people, scenes, or any spoken line where a bespoke photorealistic, cinematic, illustrated, 3D, watercolor, or editorial image literally depicts or vividly visualizes what the narration is saying.
-       - "code": ONLY when the beat explicitly explains code, terminal commands, APIs, SQL, JSON, or technical formulas! Otherwise ALWAYS use "ai".
+       - "ai": Best for storytelling, hooks, payoffs, people, places, physical objects, or vivid visual metaphors where a bespoke generated image literally shows what the narration is saying.
+       - "motion": Best for animated storytelling callouts—big stats/numbers, bold thesis statements, step-by-step frameworks, connected system flows, or kinetic emphasis (aim for 2–3 motion graphic scenes per video, including a crisp outro motion card!).
+       - "code": ONLY when the beat explicitly explains code, terminal commands, APIs, SQL, JSON, or technical formulas!
+     - **motionPreset**: When visualType is "motion", pick from: "kinetic-title", "stat-counter", "step-flow", "node-network", "audio-pulse".
+     - **motionHeadline**: Crisp 2–6 word animated headline for motion scenes (otherwise "").
+     - **motionMetric**: Short badge/metric text like "3.4x", "92%", "STEP 01", or "KEY IDEA" for motion scenes (otherwise "").
+     - **motionPoints**: 0–3 very short bullet phrases (max 30 chars each) for "step-flow" or "node-network" (otherwise []).
+     - **motionAccent**: One of "indigo", "emerald", "cyan", "amber", "rose".
      - **visualReason**: One crisp sentence explaining why this visual type & look fit this exact spoken line.
      - **visualKeywords**: 2-4 concrete visual nouns or subjects from the line.
      - **imageStyle**: Choose the single best style from: "freeform", "photorealistic", "cinematic", "anime", "3d", "illustration", "watercolor", "minimal", "oil-painting", "comic", "pixel", "cyberpunk". Maintain cohesive art direction across the video (NOT always dark neon!).
@@ -551,6 +573,14 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
                 codeSnippet: { type: Type.STRING },
                 transition: { type: Type.STRING },
                 sfx: { type: Type.STRING },
+                motionPreset: { type: Type.STRING },
+                motionHeadline: { type: Type.STRING },
+                motionMetric: { type: Type.STRING },
+                motionPoints: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                motionAccent: { type: Type.STRING },
               },
               required: [
                 "duration",
@@ -656,6 +686,9 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
 
       const rawScript = typeof req.body?.scriptText === "string" ? req.body.scriptText : "";
       const angle = typeof req.body?.angle === "string" ? req.body.angle : "breakdown";
+      const appendOutro = req.body?.appendOutro !== false;
+      const outroStyle = typeof req.body?.outroStyle === "string" ? req.body.outroStyle : "follow-question";
+      const customOutro = typeof req.body?.customOutro === "string" ? req.body.customOutro.trim().slice(0, 220) : "";
       const cleanedScript = stripSubtitleTimestampsServer(rawScript);
 
       if (!cleanedScript || cleanedScript.length < 10) {
@@ -664,15 +697,28 @@ Deliver a deeply engaging, high-retention 26 to 38 second vertical video bluepri
       }
 
       const systemInstruction =
-        "You are an expert short-form video director and editor. Your job is to transform the user's OWN provided script into a crisp, high-retention 9:16 vertical storyboard while strictly preserving the user's wording, meaning, and facts.";
+        "You are an expert short-form video director and editor. Your job is to transform the user's OWN provided script into a complete, high-retention 9:16 vertical storyboard while strictly preserving every sentence from beginning to end—never dropping the ending.";
+
+      const outroRule = appendOutro
+        ? customOutro
+          ? `If the user's script does not already end with a sign-off or CTA, add ONE final Outro beat using this closing CTA: "${customOutro}".`
+          : `If the user's script does not already end with a sign-off/CTA (like follow/comment/save/subscribe), add ONE final unique Outro beat tailored directly to the story (style: ${outroStyle})—a crisp closing thought, an engaging comment question, and a natural follow prompt.`
+        : "Keep the final beat strictly faithful to the end of the user's script.";
 
       const input = `Transform this user-provided script (angle: ${angle}) into a ready-to-render 9:16 vertical video plan.
 
 CRITICAL SCRIPT FIDELITY RULES:
-- Preserve the user's actual spoken words and order! Split the script naturally into 3 to 8 timed scenes at sentence or idea boundaries. Do NOT rewrite their message into generic marketing fluff.
-- Estimate each scene's duration realistically at ~2.6 words per second (between 3 and 12 seconds).
+- Preserve ALL of the user's actual spoken words and order from the very first word to the very last sentence! Split the script naturally into 4 to 16 timed scenes at sentence or idea boundaries. Do NOT summarize, omit, or cut off the end of their script!
+- Every beat's narration MUST end as a complete sentence with proper punctuation (., !, or ?).
+- ${outroRule}
+- Estimate each scene's duration realistically at ~2.5 words per second (between 4 and 14 seconds).
 - For each beat:
-  - visualType: choose "code" ONLY if that exact line discusses code, terminal commands, SQL, JSON, APIs, or formulas; otherwise ALWAYS choose "ai" so every scene has a vivid image depicting what the narration says.
+  - visualType: choose "code" ONLY if that exact line discusses code, terminal commands, SQL, JSON, APIs, or formulas; choose "motion" for stats/numbers, bold key statements, step-by-step lists, or connected concepts (use 1–2 motion scenes to add kinetic storytelling); otherwise choose "ai" so scenes vividly depict what the narration says.
+  - motionPreset: when visualType is "motion", pick "kinetic-title", "stat-counter", "step-flow", "node-network", or "audio-pulse".
+  - motionHeadline: crisp 2–6 word headline for motion scenes (otherwise "").
+  - motionMetric: short badge/number like "4x" or "95%" or "KEY TAKEAWAY" (otherwise "").
+  - motionPoints: 0–3 very short phrases (max 30 chars) for "step-flow" or "node-network" (otherwise []).
+  - motionAccent: "indigo", "emerald", "cyan", "amber", or "rose".
   - visualReason: 1 short sentence explaining why this visual type fits that exact spoken line.
   - visualKeywords: 2-4 concrete visual nouns/concepts from that line.
   - imageStyle: pick the best cohesive style across the video from: "freeform", "photorealistic", "cinematic", "anime", "3d", "illustration", "watercolor", "minimal", "oil-painting", "comic", "pixel", "cyberpunk".
@@ -719,6 +765,14 @@ ${cleanedScript.slice(0, 10000)}
                 codeSnippet: { type: "string" },
                 transition: { type: "string" },
                 sfx: { type: "string" },
+                motionPreset: { type: "string" },
+                motionHeadline: { type: "string" },
+                motionMetric: { type: "string" },
+                motionPoints: {
+                  type: "array",
+                  items: { type: "string" },
+                },
+                motionAccent: { type: "string" },
               },
               required: [
                 "duration",
@@ -990,7 +1044,12 @@ Return:
             role: "user",
             parts: [
               {
-                text: text.slice(0, 2500),
+                text: (() => {
+                  if (text.length <= 5000) return text;
+                  const sliced = text.slice(0, 5000);
+                  const lastEnd = Math.max(sliced.lastIndexOf('.'), sliced.lastIndexOf('!'), sliced.lastIndexOf('?'));
+                  return lastEnd > 2500 ? sliced.slice(0, lastEnd + 1) : sliced;
+                })(),
                 speechMetadata: {
                   style,
                 },
@@ -1091,7 +1150,14 @@ Return:
           Authorization: `Bearer ${hfToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ inputs: text.slice(0, 2000) }),
+        body: JSON.stringify({
+          inputs: (() => {
+            if (text.length <= 3500) return text;
+            const sliced = text.slice(0, 3500);
+            const lastEnd = Math.max(sliced.lastIndexOf('.'), sliced.lastIndexOf('!'), sliced.lastIndexOf('?'));
+            return lastEnd > 1800 ? sliced.slice(0, lastEnd + 1) : sliced;
+          })(),
+        }),
       });
 
       if (!upstream.ok) {

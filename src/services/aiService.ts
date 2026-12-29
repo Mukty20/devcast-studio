@@ -7,6 +7,8 @@ import type {
   HookOption,
   ImageEngine,
   ImageStyle,
+  MotionAccent,
+  MotionPreset,
   MusicVibe,
   PublishMetadata,
   SfxType,
@@ -14,6 +16,120 @@ import type {
   TransitionType,
   VisualType,
 } from '../types/studio';
+
+export const MOTION_PRESET_OPTIONS: Array<{ id: MotionPreset; label: string; desc: string }> = [
+  { id: 'kinetic-title', label: 'Kinetic Title', desc: 'Punchy animated headline & badge' },
+  { id: 'stat-counter', label: 'Stat Counter', desc: 'Counting metric, ring arc & bars' },
+  { id: 'step-flow', label: 'Step Flow', desc: 'Animated numbered timeline cards' },
+  { id: 'node-network', label: 'Node Network', desc: 'Pulsing connected system map' },
+  { id: 'audio-pulse', label: 'Audio Pulse', desc: 'Live reactive bars & pulse rings' },
+];
+
+export const MOTION_ACCENT_OPTIONS: Array<{ id: MotionAccent; label: string; swatch: string }> = [
+  { id: 'indigo', label: 'Indigo', swatch: 'bg-indigo-400' },
+  { id: 'emerald', label: 'Emerald', swatch: 'bg-emerald-400' },
+  { id: 'cyan', label: 'Cyan', swatch: 'bg-cyan-400' },
+  { id: 'amber', label: 'Amber', swatch: 'bg-amber-400' },
+  { id: 'rose', label: 'Rose', swatch: 'bg-rose-400' },
+];
+
+export type TargetDurationSec = 35 | 60 | 85;
+export type OutroStyle = 'follow-question' | 'save-part2' | 'bold-verdict' | 'custom';
+
+export const TARGET_DURATION_OPTIONS: Array<{ id: TargetDurationSec; label: string; desc: string }> = [
+  { id: 35, label: '35s Fast', desc: '6 punchy beats' },
+  { id: 60, label: '60s Full', desc: '8 complete beats' },
+  { id: 85, label: '85s Deep', desc: '11 story beats' },
+];
+
+export const OUTRO_STYLE_OPTIONS: Array<{ id: OutroStyle; label: string; sample: string }> = [
+  {
+    id: 'follow-question',
+    label: 'Follow + Question',
+    sample: "What's your take on this? Drop a comment below and follow for more honest breakdowns.",
+  },
+  {
+    id: 'save-part2',
+    label: 'Save + Part 2',
+    sample: "Save this so you don't lose it, comment Part 2 if you want the next chapter, and follow for more.",
+  },
+  {
+    id: 'bold-verdict',
+    label: 'Bold Verdict',
+    sample: "That's the real story most people miss. Agree or disagree? Tell me below and hit follow.",
+  },
+  {
+    id: 'custom',
+    label: 'Custom Outro',
+    sample: 'Write your own signature closing line.',
+  },
+];
+
+function ensureSentencePunctuation(text: string): string {
+  const cleaned = text.trim();
+  if (!cleaned) return '';
+  if (/[.!?]$/.test(cleaned)) return cleaned;
+  return `${cleaned}.`;
+}
+
+function buildUniqueOutroLine(style: OutroStyle, subject: string, customOutro?: string): string {
+  if (style === 'custom' && customOutro?.trim()) {
+    return ensureSentencePunctuation(customOutro.trim());
+  }
+  const topic = subject.trim().slice(0, 48) || 'this story';
+  if (style === 'save-part2') {
+    return `Save this breakdown of ${topic} before you scroll, comment Part 2 if you want the next layer, and follow for more.`;
+  }
+  if (style === 'bold-verdict') {
+    return `That is the part of ${topic} almost nobody talks about. Agree or disagree? Tell me what you think in the comments and follow for more.`;
+  }
+  return `So what do you think about ${topic}? Drop your take in the comments, and don't forget to follow for more stories like this.`;
+}
+
+function hasOutroCta(text: string): boolean {
+  return /\b(follow|subscribe|comment|save this|share this|what do you think|let me know|drop your|part 2|hit that|stay tuned)\b/i.test(
+    text,
+  );
+}
+
+function ensureClosingOutroBeat(
+  beats: Beat[],
+  subject: string,
+  outroStyle: OutroStyle = 'follow-question',
+  customOutro?: string,
+  appendOutro = true,
+): Beat[] {
+  if (beats.length === 0) return beats;
+  const fixedBeats = beats.map((b) => ({
+    ...b,
+    narration: ensureSentencePunctuation(b.narration),
+  }));
+  const lastBeat = fixedBeats[fixedBeats.length - 1];
+  if (!appendOutro || hasOutroCta(lastBeat.narration) || fixedBeats.length >= 16) {
+    return fixedBeats;
+  }
+  const outroText = buildUniqueOutroLine(outroStyle, subject, customOutro);
+  const outroDuration = Math.max(5, Math.min(8, Math.round(outroText.split(/\s+/).length / 2.5)));
+  return [
+    ...fixedBeats,
+    {
+      id: `beat-${Date.now()}-outro`,
+      duration: outroDuration,
+      narration: outroText,
+      visualType: 'motion',
+      motionPreset: 'kinetic-title',
+      motionHeadline: 'Follow for more',
+      motionMetric: 'YOUR TAKE?',
+      motionAccent: 'indigo',
+      visualReason: 'Signature animated outro closes the story cleanly and invites viewer comments.',
+      imageStyle: 'minimal',
+      prompt: 'Clean minimal closing frame inviting viewers to comment and follow, dark slate background, crisp lighting, no embedded text',
+      codeSnippet: '',
+      transition: 'crossfade',
+      sfx: 'whoosh',
+    },
+  ];
+}
 
 export const TRANSITION_OPTIONS: Array<{ id: TransitionType; label: string }> = [
   { id: 'zoom', label: 'Zoom Punch' },
@@ -327,6 +443,11 @@ interface RawAiBeat {
   codeSnippet?: string;
   transition?: string;
   sfx?: string;
+  motionPreset?: string;
+  motionHeadline?: string;
+  motionMetric?: string;
+  motionPoints?: string[];
+  motionAccent?: string;
 }
 
 interface RawAiPayload {
@@ -361,8 +482,34 @@ const VALID_STYLES = new Set<ImageStyle>([
 
 const VALID_VOICES = new Set<GeminiVoiceName>(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
 
+const VALID_MOTION_PRESETS = new Set<MotionPreset>([
+  'kinetic-title',
+  'stat-counter',
+  'step-flow',
+  'node-network',
+  'audio-pulse',
+]);
+
+const VALID_MOTION_ACCENTS = new Set<MotionAccent>(['indigo', 'emerald', 'amber', 'rose', 'cyan']);
+
 function normalizeVisualType(val: string | undefined): VisualType {
-  return val === 'code' ? 'code' : 'ai';
+  if (val === 'code') return 'code';
+  if (val === 'motion') return 'motion';
+  return 'ai';
+}
+
+function normalizeMotionPreset(val: string | undefined): MotionPreset {
+  if (val && VALID_MOTION_PRESETS.has(val as MotionPreset)) {
+    return val as MotionPreset;
+  }
+  return 'kinetic-title';
+}
+
+function normalizeMotionAccent(val: string | undefined): MotionAccent {
+  if (val && VALID_MOTION_ACCENTS.has(val as MotionAccent)) {
+    return val as MotionAccent;
+  }
+  return 'indigo';
 }
 
 function normalizeImageStyle(val: string | undefined): ImageStyle {
@@ -392,6 +539,7 @@ function normalizeTransition(
   }
   if (idx === 0) return 'zoom';
   if (visualType === 'code') return 'glitch';
+  if (visualType === 'motion') return 'slide-up';
   return idx % 2 === 1 ? 'slide-left' : 'crossfade';
 }
 
@@ -485,13 +633,13 @@ function normalizeAiPayload(
     : [];
 
   const beats: Beat[] = Array.isArray(parsed.beats)
-    ? parsed.beats.slice(0, 8).map((b, idx) => {
+    ? parsed.beats.slice(0, 16).map((b, idx) => {
         const prompt =
           b.prompt?.trim() ||
           'Editorial vertical 9:16 visual capturing the core subject with natural lighting and crisp composition';
         const visualType = normalizeVisualType(b.visualType);
         const transition = normalizeTransition(b.transition, visualType, idx);
-        const narration = b.narration?.trim() || 'Watch closely how this unfolds.';
+        const narration = ensureSentencePunctuation(b.narration?.trim() || 'Watch closely how this unfolds.');
         return {
           id: `beat-${Date.now()}-${idx}`,
           duration: Math.max(2, Math.min(14, Number(b.duration) || 5)),
@@ -501,7 +649,9 @@ function normalizeAiPayload(
             b.visualReason?.trim() ||
             (visualType === 'code'
               ? 'Code card highlights the exact implementation cleanly.'
-              : 'Generated scene image anchors attention on the subject.'),
+              : visualType === 'motion'
+                ? 'Animated motion graphic emphasizes the key idea dynamically.'
+                : 'Generated scene image anchors attention on the subject.'),
           visualKeywords: b.visualKeywords?.trim() || undefined,
           imageStyle: normalizeImageStyle(b.imageStyle),
           prompt,
@@ -515,6 +665,18 @@ function normalizeAiPayload(
             visualType === 'ai'
               ? buildFluxImageUrl(prompt, 100 + idx * 17, pollinationsKey)
               : undefined,
+          motionPreset: normalizeMotionPreset(b.motionPreset),
+          motionHeadline:
+            b.motionHeadline?.trim() ||
+            narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 5).join(' ') ||
+            'Key Takeaway',
+          motionMetric: b.motionMetric?.trim() || undefined,
+          motionAccent: normalizeMotionAccent(b.motionAccent),
+          motionPoints: Array.isArray(b.motionPoints)
+            ? b.motionPoints
+                .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+                .slice(0, 4)
+            : undefined,
         };
       })
     : [];
@@ -632,8 +794,8 @@ function buildDeterministicFallback(
   const beats: Beat[] = [
     {
       id: `beat-${Date.now()}-0`,
-      duration: 4,
-      narration: hooks[0].text,
+      duration: 5,
+      narration: ensureSentencePunctuation(hooks[0].text),
       visualType: 'ai',
       prompt: prompt1,
       codeSnippet: code,
@@ -642,17 +804,30 @@ function buildDeterministicFallback(
     },
     {
       id: `beat-${Date.now()}-1`,
-      duration: 5,
-      narration: 'Instead of juggling fragmented tabs, look closely at the core logic doing the heavy lifting.',
+      duration: 6,
+      narration: `Most people rush past how ${subject} really works, and that is exactly where the biggest mistakes start.`,
+      visualType: 'motion',
+      motionPreset: 'kinetic-title',
+      motionHeadline: 'The Hidden Catch',
+      motionMetric: 'CONTEXT',
+      motionAccent: 'indigo',
+      prompt: prompt1,
+      codeSnippet: '',
+      sfx: 'whoosh',
+    },
+    {
+      id: `beat-${Date.now()}-2`,
+      duration: 7,
+      narration: 'Instead of juggling disconnected pieces, break the workflow down into one crisp sequence where every step feeds the next.',
       visualType: 'code',
       prompt: prompt1,
       codeSnippet: code,
       sfx: 'keystroke',
     },
     {
-      id: `beat-${Date.now()}-2`,
-      duration: 5,
-      narration: 'Every stage runs deterministically with clean data flow, keeping latency near zero.',
+      id: `beat-${Date.now()}-3`,
+      duration: 7,
+      narration: 'Every stage runs cleanly from start to finish with predictable timing, clear structure, and zero dropped frames at the end.',
       visualType: 'ai',
       prompt: prompt2,
       codeSnippet: code,
@@ -660,13 +835,30 @@ function buildDeterministicFallback(
       imageUrl: buildFluxImageUrl(prompt2, 202, pollinationsKey),
     },
     {
-      id: `beat-${Date.now()}-3`,
-      duration: 4,
-      narration: 'Save this pattern for your next build and drop your stack in the comments.',
-      visualType: 'code',
+      id: `beat-${Date.now()}-4`,
+      duration: 6,
+      narration: `Once you see the full picture behind ${subject}, the whole process feels simpler, faster, and far more reliable to repeat.`,
+      visualType: 'motion',
+      motionPreset: 'step-flow',
+      motionHeadline: 'Full Workflow',
+      motionPoints: ['Grab attention fast', 'Build real depth', 'Close with impact'],
+      motionAccent: 'cyan',
       prompt: prompt2,
-      codeSnippet: `// Ship clean, ship local\nexport const status = "READY";\nconsole.log({ latency: "12ms", cost: "$0" });`,
-      sfx: 'keystroke',
+      codeSnippet: '',
+      sfx: 'whoosh',
+    },
+    {
+      id: `beat-${Date.now()}-5`,
+      duration: 6,
+      narration: buildUniqueOutroLine('follow-question', subject),
+      visualType: 'motion',
+      motionPreset: 'kinetic-title',
+      motionHeadline: 'Follow for more',
+      motionMetric: 'YOUR TAKE?',
+      motionAccent: 'indigo',
+      prompt: prompt2,
+      codeSnippet: '',
+      sfx: 'whoosh',
     },
   ];
 
@@ -678,9 +870,9 @@ function buildDeterministicFallback(
     beats,
     musicVibe: vibe,
     metadata: {
-      title: `${subject} — Explained in 18s`,
-      caption: `Breaking down ${subject} with clean code and zero bloat. Would you ship this in production?`,
-      tags: '#coding #softwareengineering #typescript #webdev #buildinpublic',
+      title: `${subject} — Full Breakdown`,
+      caption: `Breaking down ${subject} from start to finish.\n\nWhat do you think? Drop your take below and follow for more.`,
+      tags: '#coding #storytelling #softwareengineering #shorts #reels',
     },
   };
 }
@@ -691,21 +883,38 @@ export async function generateProjectFromPrompt(
   geminiKey: string,
   groqKey: string,
   pollinationsKey?: string,
+  options?: {
+    targetDurationSec?: TargetDurationSec;
+    outroStyle?: OutroStyle;
+    customOutro?: string;
+  },
 ): Promise<Partial<StudioProject>> {
   void geminiKey;
+  const targetDurationSec = options?.targetDurationSec ?? 60;
+  const outroStyle = options?.outroStyle ?? 'follow-question';
+  const customOutro = options?.customOutro ?? '';
 
   try {
     const res = await fetch('/api/ai/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rawInput, angle }),
+      body: JSON.stringify({ rawInput, angle, targetDurationSec, outroStyle, customOutro }),
     });
 
     if (res.ok) {
       const data = (await res.json()) as RawAiPayload;
       const normalized = normalizeAiPayload(data, angle, pollinationsKey);
       if (normalized.beats && normalized.beats.length > 0) {
-        return normalized;
+        return {
+          ...normalized,
+          beats: ensureClosingOutroBeat(
+            normalized.beats,
+            extractSubject(rawInput),
+            outroStyle,
+            customOutro,
+            true,
+          ),
+        };
       }
     }
   } catch {
@@ -787,7 +996,7 @@ function buildLocalScriptStoryboard(
   for (const seg of paragraphs) {
     const candidate = current ? `${current} ${seg}` : seg;
     const wordCount = candidate.split(/\s+/).filter(Boolean).length;
-    if (current && wordCount > 24 && chunks.length < 7) {
+    if (current && wordCount > 24 && chunks.length < 15) {
       chunks.push(current);
       current = seg;
     } else {
@@ -796,10 +1005,10 @@ function buildLocalScriptStoryboard(
   }
   if (current) chunks.push(current);
 
-  const finalChunks = chunks.length > 0 ? chunks.slice(0, 8) : [cleanedScript.slice(0, 220)];
+  const finalChunks = chunks.length > 0 ? chunks.slice(0, 16) : [cleanedScript];
   const beats: Beat[] = finalChunks.map((narration, idx) => {
     const words = narration.split(/\s+/).filter(Boolean).length;
-    const duration = Math.max(3, Math.min(12, Math.round(words / 2.5) || 4));
+    const duration = Math.max(4, Math.min(14, Math.round(words / 2.5) || 5));
     const hasCodeHint = /```|const |function |SELECT |npm |import |=>/i.test(narration);
     const visualType: VisualType = hasCodeHint ? 'code' : 'ai';
     const headline = narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 6).join(' ') || `Scene ${idx + 1}`;
@@ -845,30 +1054,57 @@ export async function generateProjectFromScript(
   rawScript: string,
   angle: ContentAngle,
   pollinationsKey?: string,
+  options?: {
+    appendOutro?: boolean;
+    outroStyle?: OutroStyle;
+    customOutro?: string;
+  },
 ): Promise<Partial<StudioProject>> {
   const cleaned = stripSubtitleTimestamps(rawScript);
   if (!cleaned) {
     throw new Error('Please paste or upload a non-empty script.');
   }
+  const appendOutro = options?.appendOutro !== false;
+  const outroStyle = options?.outroStyle ?? 'follow-question';
+  const customOutro = options?.customOutro ?? '';
 
   try {
     const res = await fetch('/api/ai/script-to-video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scriptText: cleaned, angle }),
+      body: JSON.stringify({ scriptText: cleaned, angle, appendOutro, outroStyle, customOutro }),
     });
 
     if (res.ok) {
       const data = (await res.json()) as RawAiPayload;
       const normalized = normalizeAiPayload(data, angle, pollinationsKey);
       if (normalized.beats && normalized.beats.length > 0) {
-        return normalized;
+        return {
+          ...normalized,
+          beats: ensureClosingOutroBeat(
+            normalized.beats,
+            extractSubject(cleaned),
+            outroStyle,
+            customOutro,
+            appendOutro,
+          ),
+        };
       }
     }
   } catch {
     // Fall back to local deterministic script splitter
   }
 
-  return buildLocalScriptStoryboard(cleaned, angle, pollinationsKey);
+  const local = buildLocalScriptStoryboard(cleaned, angle, pollinationsKey);
+  return {
+    ...local,
+    beats: ensureClosingOutroBeat(
+      local.beats ?? [],
+      extractSubject(cleaned),
+      outroStyle,
+      customOutro,
+      appendOutro,
+    ),
+  };
 }
 

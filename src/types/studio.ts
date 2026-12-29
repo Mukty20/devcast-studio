@@ -1,4 +1,13 @@
-export type VisualType = 'ai' | 'code';
+export type VisualType = 'ai' | 'code' | 'motion';
+
+export type MotionPreset =
+  | 'kinetic-title'
+  | 'stat-counter'
+  | 'step-flow'
+  | 'node-network'
+  | 'audio-pulse';
+
+export type MotionAccent = 'indigo' | 'emerald' | 'amber' | 'rose' | 'cyan';
 
 export type ImageStyle =
   | 'freeform'
@@ -33,7 +42,7 @@ export type CaptionStyle = 'pop' | 'box' | 'none';
 
 export type ContentAngle = 'build' | 'breakdown' | 'review';
 
-export type StudioStep = 'idea' | 'scenes' | 'sound' | 'publish' | 'schedule';
+export type StudioStep = 'idea' | 'scenes' | 'sound' | 'publish' | 'schedule' | 'library';
 
 export type ExportQuality = '720p' | '1080p' | '4k';
 
@@ -64,6 +73,11 @@ export interface Beat {
   imageUrl?: string;
   imageStyle?: ImageStyle;
   negativePrompt?: string;
+  motionPreset?: MotionPreset;
+  motionHeadline?: string;
+  motionMetric?: string;
+  motionPoints?: string[];
+  motionAccent?: MotionAccent;
 }
 
 export interface MusicTrack {
@@ -143,4 +157,35 @@ export interface ScheduledPost {
   webhookUrl?: string;
   notes?: string;
   projectSnapshot?: StudioProject;
+}
+
+export type VideoProjectStatus = 'draft' | 'completed';
+
+export interface SavedVideoRecord {
+  id: string;
+  title: string;
+  status: VideoProjectStatus;
+  project: StudioProject;
+  durationSec: number;
+  sceneCount: number;
+  lastExportQuality?: ExportQuality | '';
+  lastExportExt?: 'mp4' | 'webm' | '';
+  hasLocalExport: boolean;
+  createdAt: number;
+  updatedAt: number;
+  source: 'cloud' | 'local';
+}
+
+export interface OpenVideoSession {
+  id: string;
+  title: string;
+  status: VideoProjectStatus;
+  project: StudioProject;
+  exportQuality: ExportQuality;
+  exportFps: ExportFps;
+  lastExportExt?: 'mp4' | 'webm' | '';
+  lastExportQuality?: ExportQuality | '';
+  updatedAt: number;
+  createdAt: number;
+  savedInCloud: boolean;
 }

@@ -1,0 +1,268 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all at top of ruleset
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMetadataMap(meta) {
+      return meta is map
+        && meta.keys().size() <= 10
+        && meta.keys().hasAll(['title', 'caption', 'tags'])
+        && meta.title is string && meta.title.size() <= 200
+        && meta.caption is string && meta.caption.size() <= 4000
+        && meta.tags is string && meta.tags.size() <= 1000;
+    }
+
+    function isValidRecommendationMap(rec) {
+      return rec is map
+        && rec.keys().size() <= 15
+        && rec.keys().hasAll(['recommendedSearch', 'vibeReason', 'voicePersona', 'voiceRate'])
+        && rec.recommendedSearch is string && rec.recommendedSearch.size() <= 200
+        && rec.vibeReason is string && rec.vibeReason.size() <= 1000
+        && rec.voicePersona is string && rec.voicePersona.size() <= 400
+        && rec.voiceRate is number && rec.voiceRate >= 0.5 && rec.voiceRate <= 2.0;
+    }
+
+    function isValidTrackMap(track) {
+      return track is map
+        && track.keys().size() <= 10
+        && track.id is string && track.id.size() <= 120
+        && track.title is string && track.title.size() <= 200
+        && track.artist is string && track.artist.size() <= 200
+        && track.previewUrl is string && track.previewUrl.size() <= 1500;
+    }
+
+    function isValidVideoProject(data, userId, projectId) {
+      return data.id is string
+        && data.id == projectId
+        && data.id.size() >= 1
+        && data.id.size() <= 80
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.status in ['draft', 'completed']
+        && data.angle in ['build', 'breakdown', 'review']
+        && data.rawInput is string
+        && data.rawInput.size() <= 12000
+        && data.captionStyle in ['pop', 'box', 'none']
+        && data.musicVibe in ['phonk', 'synthwave', 'lofi']
+        && data.autoDuck is bool
+        && data.musicVolume is number
+        && data.musicVolume >= 0
+        && data.musicVolume <= 100
+        && data.duckLevel is number
+        && data.duckLevel >= 0
+        && data.duckLevel <= 100
+        && data.durationSec is number
+        && data.durationSec >= 0
+        && data.durationSec <= 600
+        && data.sceneCount is number
+        && data.sceneCount >= 1
+        && data.sceneCount <= 20
+        && data.beats is list
+        && data.beats.size() >= 1
+        && data.beats.size() <= 20
+        && data.beats[0] is map
+        && data.hooks is list
+        && data.hooks.size() <= 10
+        && (data.hooks.size() == 0 || data.hooks[0] is map)
+        && isValidMetadataMap(data.metadata)
+        && isValidRecommendationMap(data.recommendation)
+        && (!('selectedTrack' in data) || data.selectedTrack == null || isValidTrackMap(data.selectedTrack))
+        && (!('lastExportQuality' in data) || data.lastExportQuality in ['', '720p', '1080p', '4k'])
+        && (!('lastExportExt' in data) || data.lastExportExt in ['', 'mp4', 'webm'])
+        && data.hasLocalExport is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // --- /users/{userId} (PII Isolated, Owner-Only) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && incoming().keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidUserProfile(incoming(), userId);
+
+      allow delete: if false;
+
+      // --- /users/{userId}/projects/{projectId} (Private Cloud Video Library) ---
+      match /projects/{projectId} {
+        allow get: if isValidId(userId)
+          && isValidId(projectId)
+          && isVerifiedOwner(userId)
+          && hasParentUser(userId)
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isVerifiedOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(projectId)
+          && isVerifiedOwner(userId)
+          && hasParentUser(userId)
+          && incoming().keys().hasAll([
+            'id',
+            'ownerId',
+            'title',
+            'status',
+            'angle',
+            'rawInput',
+            'captionStyle',
+            'musicVibe',
+            'autoDuck',
+            'musicVolume',
+            'duckLevel',
+            'durationSec',
+            'sceneCount',
+            'beats',
+            'hooks',
+            'metadata',
+            'recommendation',
+            'hasLocalExport',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'id',
+            'ownerId',
+            'title',
+            'status',
+            'angle',
+            'rawInput',
+            'captionStyle',
+            'musicVibe',
+            'autoDuck',
+            'musicVolume',
+            'duckLevel',
+            'durationSec',
+            'sceneCount',
+            'beats',
+            'hooks',
+            'metadata',
+            'recommendation',
+            'selectedTrack',
+            'lastExportQuality',
+            'lastExportExt',
+            'hasLocalExport',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidVideoProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId)
+          && isValidId(projectId)
+          && isVerifiedOwner(userId)
+          && hasParentUser(userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'status',
+            'angle',
+            'rawInput',
+            'captionStyle',
+            'musicVibe',
+            'autoDuck',
+            'musicVolume',
+            'duckLevel',
+            'durationSec',
+            'sceneCount',
+            'beats',
+            'hooks',
+            'metadata',
+            'recommendation',
+            'selectedTrack',
+            'lastExportQuality',
+            'lastExportExt',
+            'hasLocalExport',
+            'updatedAt'
+          ])
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isValidVideoProject(incoming(), userId, projectId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(projectId)
+          && isVerifiedOwner(userId)
+          && hasParentUser(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

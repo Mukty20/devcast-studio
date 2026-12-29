@@ -26,6 +26,8 @@ interface LiveViewportProps {
   onUpdateExportQuality: (quality: ExportQuality) => void;
   onUpdateExportFps: (fps: ExportFps) => void;
   onUpdateCaptionStyle: (style: CaptionStyle) => void;
+  watermark: string;
+  onUpdateWatermark: (value: string) => void;
   onUpdateMix: (patch: { musicVolume?: number; duckLevel?: number; autoDuck?: boolean }) => void;
   onSyncScenesToDuration?: (audioSec: number) => void;
   onVideoExported: (
@@ -115,6 +117,8 @@ export function LiveViewport({
   onUpdateExportQuality,
   onUpdateExportFps,
   onUpdateCaptionStyle,
+  watermark,
+  onUpdateWatermark,
   onUpdateMix,
   onSyncScenesToDuration,
   onVideoExported,
@@ -242,9 +246,10 @@ export function LiveViewport({
         imageCacheRef.current,
         prevBeat,
         localElapsedSec,
+        watermark,
       );
     },
-    [getBeatAtTime, project.beats, project.captionStyle, totalDuration],
+    [getBeatAtTime, project.beats, project.captionStyle, totalDuration, watermark],
   );
 
   const drawCurrentTime = useCallback(
@@ -777,20 +782,20 @@ export function LiveViewport({
   const activeQualityMeta = QUALITY_CONFIG[exportQuality];
 
   return (
-    <aside className="rounded-xl border border-zinc-800 bg-[#111116] p-3.5 md:p-3.5 sm:p-4 flex flex-col gap-3.5 md:gap-2.5 lg:gap-3">
+    <aside className="rounded-xl border border-[#232c3b] bg-[#11161f] p-3.5 md:p-3.5 sm:p-4 flex flex-col gap-3.5 md:gap-2.5 lg:gap-3">
       <audio ref={bgMusicRef} crossOrigin="anonymous" className="hidden" />
       <audio ref={voAudioRef} crossOrigin="anonymous" className="hidden" />
 
       {/* Header + Caption Style */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-zinc-100 truncate">Live 9:16 Preview</h2>
-          <p className="text-xs font-mono text-zinc-500">
+          <h2 className="text-sm font-semibold text-[#f1f5f9] truncate">Live 9:16 Preview</h2>
+          <p className="text-xs font-mono text-[#64748b]">
             {currentTime.toFixed(1)}s / {totalDuration.toFixed(1)}s · {activeQualityMeta.short}
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-1 shrink-0">
+        <div className="flex items-center gap-1 rounded-lg border border-[#232c3b] bg-[#0a0e14] p-1 shrink-0">
           {([
             { id: 'pop', label: 'Pop' },
             { id: 'box', label: 'Box' },
@@ -802,8 +807,8 @@ export function LiveViewport({
               onClick={() => onUpdateCaptionStyle(styleOpt.id)}
               className={`min-h-[34px] sm:min-h-0 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 project.captionStyle === styleOpt.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-[#3b82f6] text-white'
+                  : 'text-[#94a3b8] hover:text-[#e2e8f0]'
               }`}
             >
               {styleOpt.label}
@@ -812,34 +817,74 @@ export function LiveViewport({
         </div>
       </div>
 
-      {/* Crisp 720x1280 On-Screen Canvas Viewport */}
-      <div className="mx-auto aspect-9/16 w-full max-w-[236px] md:w-auto md:max-w-full md:h-[clamp(240px,calc(100vh-465px),490px)] rounded-xl overflow-hidden border border-zinc-800 bg-zinc-950 relative">
+      {/* Crisp 720x1280 On-Screen Canvas Viewport — Tap anywhere to Play / Pause */}
+      <button
+        type="button"
+        onClick={handleTogglePlay}
+        disabled={isExporting}
+        aria-label={isPlaying ? 'Pause video preview' : 'Play video preview'}
+        title={isPlaying ? 'Tap to pause' : 'Tap to play'}
+        className="group mx-auto aspect-9/16 w-full max-w-[236px] md:w-auto md:max-w-full md:h-[clamp(240px,calc(100vh-495px),475px)] rounded-xl overflow-hidden border border-[#232c3b] bg-[#0a0e14] relative block cursor-pointer disabled:cursor-default focus-visible:outline-2 focus-visible:outline-[#3b82f6]"
+      >
         <canvas
           ref={canvasRef}
           width={PREVIEW_WIDTH}
           height={PREVIEW_HEIGHT}
           className="w-full h-full block"
         />
+        {!isPlaying && !isExporting && (
+          <span
+            aria-hidden="true"
+            className="absolute inset-0 flex items-center justify-center bg-black/15 group-hover:bg-black/25 transition-colors"
+          >
+            <span className="w-12 h-12 rounded-full bg-[#0a0e14]/75 border border-white/25 flex items-center justify-center text-white shadow-lg transition-transform duration-150 group-hover:scale-105">
+              <Play className="w-5 h-5 ml-0.5 fill-current" />
+            </span>
+          </span>
+        )}
+      </button>
+
+      {/* Customizable Creator Watermark */}
+      <div className="flex items-center gap-2 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-2.5 py-1.5 text-xs">
+        <span className="text-[#94a3b8] whitespace-nowrap shrink-0">Watermark</span>
+        <input
+          type="text"
+          value={watermark}
+          maxLength={28}
+          onChange={(e) => onUpdateWatermark(e.target.value)}
+          placeholder="None (hidden)"
+          aria-label="Creator watermark text"
+          className="flex-1 min-w-0 bg-transparent text-[#f1f5f9] placeholder:text-[#64748b] font-mono text-xs focus:outline-none"
+        />
+        {watermark.trim() && (
+          <button
+            type="button"
+            onClick={() => onUpdateWatermark('')}
+            className="text-[11px] text-[#64748b] hover:text-[#f1f5f9] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Hide
+          </button>
+        )}
       </div>
 
       {/* Active Track Indicator & Live Duck Control */}
-      <div className="rounded-lg border border-zinc-800/80 bg-zinc-950 p-3 space-y-2.5 text-xs">
+      <div className="rounded-lg border border-[#232c3b] bg-[#0a0e14] p-3 space-y-2.5 text-xs">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <Music2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-            <span className="text-zinc-300 truncate">
+            <Music2 className="w-3.5 h-3.5 text-[#3b82f6] shrink-0" />
+            <span className="text-[#cbd5e1] truncate">
               {project.selectedTrack
                 ? `${project.selectedTrack.title} · ${project.selectedTrack.artist}`
                 : `Procedural Synth · ${project.musicVibe.toUpperCase()}`}
             </span>
           </div>
-          <span className="font-mono text-zinc-500 shrink-0">
+          <span className="font-mono text-[#64748b] shrink-0">
             {voiceoverUrl ? (project.autoDuck ? `Duck ${duckLvl}%` : `Vol ${musicVol}%`) : `Vol ${musicVol}%`}
           </span>
         </div>
 
         {voiceoverUrl && onSyncScenesToDuration && (
-          <div className="space-y-1.5 pt-1.5 border-t border-zinc-800/70">
+          <div className="space-y-1.5 pt-1.5 border-t border-[#232c3b]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-emerald-300/90">
                 Voiceover {voiceDurationSec ? `(${voiceDurationSec.toFixed(1)}s)` : 'attached'}
@@ -856,7 +901,7 @@ export function LiveViewport({
                     }
                   })();
                 }}
-                className="min-h-[34px] sm:min-h-0 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer whitespace-nowrap"
+                className="min-h-[34px] sm:min-h-0 rounded-md border border-[#3b82f6]/45 bg-[#3b82f6]/12 px-2.5 py-1 text-[11px] font-medium text-[#dbeafe] hover:bg-[#3b82f6]/20 cursor-pointer whitespace-nowrap"
               >
                 Sync Scenes to Voice
               </button>
@@ -869,8 +914,8 @@ export function LiveViewport({
           </div>
         )}
 
-        <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/70">
-          <span className="text-zinc-400 whitespace-nowrap shrink-0">
+        <div className="flex items-center gap-2 pt-1 border-t border-[#232c3b]">
+          <span className="text-[#94a3b8] whitespace-nowrap shrink-0">
             {voiceoverUrl && project.autoDuck ? 'Duck Vol' : 'Music Vol'}
           </span>
           <button
@@ -883,7 +928,7 @@ export function LiveViewport({
               }
             }}
             aria-label="Reduce music level"
-            className="w-9 h-9 sm:w-6 sm:h-6 rounded border border-zinc-800 bg-zinc-900 font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer shrink-0 flex items-center justify-center"
+            className="w-9 h-9 sm:w-6 sm:h-6 rounded border border-[#232c3b] bg-[#171e2a] font-mono text-[#cbd5e1] hover:bg-[#1e2736] cursor-pointer shrink-0 flex items-center justify-center"
           >
             -
           </button>
@@ -901,7 +946,7 @@ export function LiveViewport({
                 onUpdateMix({ musicVolume: val });
               }
             }}
-            className="flex-1 min-w-0 accent-indigo-500 cursor-pointer"
+            className="flex-1 min-w-0 accent-[#3b82f6] cursor-pointer"
           />
           <button
             type="button"
@@ -913,7 +958,7 @@ export function LiveViewport({
               }
             }}
             aria-label="Increase music level"
-            className="w-9 h-9 sm:w-6 sm:h-6 rounded border border-zinc-800 bg-zinc-900 font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer shrink-0 flex items-center justify-center"
+            className="w-9 h-9 sm:w-6 sm:h-6 rounded border border-[#232c3b] bg-[#171e2a] font-mono text-[#cbd5e1] hover:bg-[#1e2736] cursor-pointer shrink-0 flex items-center justify-center"
           >
             +
           </button>
@@ -931,8 +976,8 @@ export function LiveViewport({
               onClick={() => handleJumpToBeat(idx)}
               className={`min-h-[36px] sm:min-h-0 px-2.5 py-1 rounded-md border text-xs font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 active
-                  ? 'border-indigo-500 bg-indigo-500/20 text-indigo-200'
-                  : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                  ? 'border-[#3b82f6] bg-[#3b82f6]/18 text-[#dbeafe]'
+                  : 'border-[#232c3b] bg-[#0a0e14] text-[#94a3b8] hover:text-[#e2e8f0]'
               }`}
             >
               S{idx + 1} · {beat.duration}s
@@ -942,10 +987,10 @@ export function LiveViewport({
       </div>
 
       {/* Export Resolution & Frame Rate Controls */}
-      <div className="rounded-lg border border-zinc-800/80 bg-zinc-950 p-3 space-y-2.5">
+      <div className="rounded-lg border border-[#232c3b] bg-[#0a0e14] p-3 space-y-2.5">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-zinc-300">Export Resolution</span>
-          <span className="font-mono text-zinc-500">
+          <span className="font-medium text-[#cbd5e1]">Export Resolution</span>
+          <span className="font-mono text-[#64748b]">
             {activeQualityMeta.width}×{activeQualityMeta.height}
           </span>
         </div>
@@ -960,8 +1005,8 @@ export function LiveViewport({
                 onClick={() => onUpdateExportQuality(q)}
                 className={`min-h-[36px] rounded-md border px-2 py-1 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                   active
-                    ? 'border-[#32b69f] bg-[#32b69f]/15 text-[#5ce1ca]'
-                    : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                    ? 'border-[#3b82f6] bg-[#3b82f6]/15 text-[#dbeafe]'
+                    : 'border-[#232c3b] bg-[#171e2a] text-[#94a3b8] hover:text-[#e2e8f0]'
                 }`}
               >
                 {QUALITY_CONFIG[q].short}
@@ -971,8 +1016,8 @@ export function LiveViewport({
           })}
         </div>
         <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
-          <span className="text-zinc-400">Frame Rate</span>
-          <div className="flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 p-0.5">
+          <span className="text-[#94a3b8]">Frame Rate</span>
+          <div className="flex items-center gap-1 rounded-md border border-[#232c3b] bg-[#171e2a] p-0.5">
             {([30, 60] as const).map((fps) => (
               <button
                 key={fps}
@@ -982,7 +1027,7 @@ export function LiveViewport({
                 className={`px-2.5 py-1 rounded text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-50 ${
                   exportFps === fps
                     ? 'bg-zinc-100 text-zinc-950 font-semibold'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    : 'text-[#94a3b8] hover:text-[#e2e8f0]'
                 }`}
               >
                 {fps}fps
@@ -991,17 +1036,17 @@ export function LiveViewport({
           </div>
         </div>
         {ffmpegAvailable && (
-          <label className="flex items-start gap-2 pt-2 border-t border-zinc-800/70 text-[11px] text-zinc-300 cursor-pointer select-none leading-snug">
+          <label className="flex items-start gap-2 pt-2 border-t border-[#232c3b] text-[11px] text-[#cbd5e1] cursor-pointer select-none leading-snug">
             <input
               type="checkbox"
               checked={phoneReadyMp4}
               disabled={isExporting}
               onChange={(e) => setPhoneReadyMp4(e.target.checked)}
-              className="mt-0.5 w-3.5 h-3.5 accent-[#32b69f] shrink-0"
+              className="mt-0.5 w-3.5 h-3.5 accent-[#3b82f6] shrink-0"
             />
             <span>
               <span className="font-medium text-emerald-300">Universal Phone MP4 (H.264)</span>
-              <span className="block text-zinc-500">Plays in Gallery, WhatsApp, IG, TikTok &amp; Shorts — no VLC needed.</span>
+              <span className="block text-[#64748b]">Plays in Gallery, WhatsApp, IG, TikTok &amp; Shorts — no VLC needed.</span>
             </span>
           </label>
         )}
@@ -1027,7 +1072,7 @@ export function LiveViewport({
             setCurrentTime(0);
           }}
           aria-label="Reset playhead"
-          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer shrink-0"
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-[#232c3b] bg-[#0a0e14] text-[#cbd5e1] hover:text-white hover:border-[#313d50] cursor-pointer shrink-0"
         >
           <RotateCcw className="w-4 h-4" />
         </button>
@@ -1037,7 +1082,7 @@ export function LiveViewport({
           onClick={handleDownloadThumbnail}
           aria-label={`Download ${activeQualityMeta.short} cover PNG`}
           title={`Download ${activeQualityMeta.short} Cover PNG`}
-          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 hover:text-white hover:border-zinc-700 cursor-pointer shrink-0"
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-[#232c3b] bg-[#0a0e14] text-[#cbd5e1] hover:text-white hover:border-[#313d50] cursor-pointer shrink-0"
         >
           <ImageIcon className="w-4 h-4" />
         </button>
@@ -1047,7 +1092,7 @@ export function LiveViewport({
         type="button"
         onClick={handleExportVideo}
         disabled={isExporting}
-        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors text-center leading-tight cursor-pointer disabled:opacity-60"
+        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#3b82f6] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#60a5fa] transition-colors text-center leading-tight cursor-pointer disabled:opacity-60"
       >
         {isExporting ? (
           <>

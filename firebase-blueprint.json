@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated creator profile storing account identity for cloud video sync.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Creator display name from Google profile.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified account email (PII - strictly owner-readable only).",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar URL from Google profile.",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "VideoProject": {
+      "title": "VideoProject",
+      "description": "Saved video idea, unfinished draft, or completed short-form video blueprint (no raw video or base64 image blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Client-generated safe document ID.",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the creator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title in the Video Library.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "completed"],
+          "description": "Workflow state of the saved video."
+        },
+        "angle": {
+          "type": "string",
+          "enum": ["build", "breakdown", "review"],
+          "description": "Storytelling angle used to generate the script."
+        },
+        "rawInput": {
+          "type": "string",
+          "description": "Original topic, notes, or script pasted by the user.",
+          "maxLength": 12000
+        },
+        "captionStyle": {
+          "type": "string",
+          "enum": ["pop", "box", "none"],
+          "description": "Canvas caption rendering style."
+        },
+        "musicVibe": {
+          "type": "string",
+          "enum": ["phonk", "synthwave", "lofi"],
+          "description": "Selected background synth style fallback."
+        },
+        "autoDuck": {
+          "type": "boolean",
+          "description": "Whether background music ducks during narration."
+        },
+        "musicVolume": {
+          "type": "number",
+          "description": "Background music volume percentage (0-100)."
+        },
+        "duckLevel": {
+          "type": "number",
+          "description": "Ducked music volume percentage during voiceover (0-100)."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Total summed duration of scenes in seconds."
+        },
+        "sceneCount": {
+          "type": "number",
+          "description": "Count of scenes in beats array (1-20)."
+        },
+        "beats": {
+          "type": "array",
+          "description": "Bounded list of 1-20 scene objects (supports ai, code, and motion visuals)."
+        },
+        "hooks": {
+          "type": "array",
+          "description": "Bounded list of up to 10 opening hook options."
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Publishing title, caption, tags, and optional alternatives."
+        },
+        "recommendation": {
+          "type": "object",
+          "description": "Audio, voiceover, and music vibe recommendations."
+        },
+        "selectedTrack": {
+          "type": "object",
+          "description": "Optional selected royalty-free background track metadata."
+        },
+        "lastExportQuality": {
+          "type": "string",
+          "enum": ["", "720p", "1080p", "4k"],
+          "description": "Most recently exported video resolution."
+        },
+        "lastExportExt": {
+          "type": "string",
+          "enum": ["", "mp4", "webm"],
+          "description": "Most recently exported video file container."
+        },
+        "hasLocalExport": {
+          "type": "boolean",
+          "description": "Whether a rendered video binary was cached on the saving device."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when saved first."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest save."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "status",
+        "angle",
+        "rawInput",
+        "captionStyle",
+        "musicVibe",
+        "autoDuck",
+        "musicVolume",
+        "duckLevel",
+        "durationSec",
+        "sceneCount",
+        "beats",
+        "hooks",
+        "metadata",
+        "recommendation",
+        "hasLocalExport",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile document per authenticated creator."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/VideoProject" },
+      "description": "Per-user cloud video library containing drafts, ideas, and completed video blueprints."
+    }
+  }
+}

@@ -383,11 +383,11 @@ export function SchedulePlanner({
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      <section className="rounded-xl border border-zinc-800 bg-[#111116] p-4 sm:p-6 space-y-4 sm:space-y-5">
+      <section className="rounded-xl border border-[#232c3b] bg-[#11161f] p-4 sm:p-6 space-y-4 sm:space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-bold text-white">Plan &amp; Schedule</h1>
-            <p className="text-sm text-zinc-400 mt-1">
+            <p className="text-sm text-[#94a3b8] mt-1">
               Queue videos ahead of time, download phone calendar reminders, or trigger an automation webhook.
             </p>
           </div>
@@ -396,8 +396,8 @@ export function SchedulePlanner({
             onClick={() => void handleToggleNotifications()}
             className={`w-full sm:w-auto min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               notifEnabled
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                ? 'border-[#3b82f6]/45 bg-[#3b82f6]/12 text-emerald-300'
+                : 'border-[#313d50] bg-[#171e2a] text-[#cbd5e1] hover:bg-[#1e2736]'
             }`}
           >
             {notifEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
@@ -407,22 +407,22 @@ export function SchedulePlanner({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1 sm:col-span-2">
-            <span className="block text-xs font-medium text-zinc-300">Video Title</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Video Title</span>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Title for your scheduled post"
-              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-3 py-2 text-base sm:text-sm text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
             />
           </label>
 
           <label className="space-y-1">
-            <span className="block text-xs font-medium text-zinc-300">Platform</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Platform</span>
             <select
               value={platform}
               onChange={(e) => setPlatform(e.target.value as SchedulePlatform)}
-              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-3 py-2 text-base sm:text-sm text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
             >
               <option value="All Platforms">All Platforms</option>
               <option value="YouTube Shorts">YouTube Shorts</option>
@@ -432,11 +432,11 @@ export function SchedulePlanner({
           </label>
 
           <label className="space-y-1">
-            <span className="block text-xs font-medium text-zinc-300">Target Export Quality</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Target Export Quality</span>
             <select
               value={quality}
               onChange={(e) => setQuality(e.target.value as ExportQuality)}
-              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-3 py-2 text-base sm:text-sm text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
             >
               <option value="4k">4K Ultra HD (2160×3840)</option>
               <option value="1080p">1080p Full HD (1080×1920)</option>
@@ -445,74 +445,74 @@ export function SchedulePlanner({
           </label>
 
           <label className="space-y-1 min-w-0">
-            <span className="block text-xs font-medium text-zinc-300">Publish Date</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Publish Date</span>
             <input
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full min-w-0 max-w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-w-0 max-w-full min-h-[42px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-3 py-2 text-base sm:text-sm text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
             />
           </label>
 
           <label className="space-y-1 min-w-0">
-            <span className="block text-xs font-medium text-zinc-300">Publish Time</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Publish Time</span>
             <input
               type="time"
               value={time}
               onChange={(e) => setTime(e.target.value)}
-              className="w-full min-w-0 max-w-full min-h-[42px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-w-0 max-w-full min-h-[42px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-3 py-2 text-base sm:text-sm text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
             />
           </label>
 
           <label className="space-y-1 sm:col-span-2">
-            <span className="block text-xs font-medium text-zinc-300">Caption</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Caption</span>
             <textarea
               rows={2}
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#232c3b] bg-[#0a0e14] p-3 text-base sm:text-sm text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
             />
           </label>
 
           <label className="space-y-1">
-            <span className="block text-xs font-medium text-zinc-300">Hashtags</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Hashtags</span>
             <input
               type="text"
               value={tags}
               onChange={(e) => setTags(e.target.value)}
-              className="w-full min-h-[40px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm sm:text-xs font-mono text-zinc-200 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-h-[40px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-3 py-2 text-sm sm:text-xs font-mono text-[#e2e8f0] focus:border-[#3b82f6] focus:outline-none"
             />
           </label>
 
           <label className="space-y-1">
-            <span className="block text-xs font-medium text-zinc-300">Webhook URL (Optional)</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Webhook URL (Optional)</span>
             <input
               type="url"
               value={webhookUrl}
               onChange={(e) => setWebhookUrl(e.target.value)}
               placeholder="https://hook.us1.make.com/..."
-              className="w-full min-h-[40px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm sm:text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-h-[40px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-3 py-2 text-sm sm:text-xs text-[#e2e8f0] placeholder:text-[#475569] focus:border-[#3b82f6] focus:outline-none"
             />
           </label>
 
           <label className="space-y-1 sm:col-span-2">
-            <span className="block text-xs font-medium text-zinc-300">Prep Notes (Optional)</span>
+            <span className="block text-xs font-medium text-[#cbd5e1]">Prep Notes (Optional)</span>
             <input
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g. Export in 4K, add trending sound inside Instagram app"
-              className="w-full min-h-[40px] sm:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm sm:text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+              className="w-full min-h-[40px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#0a0e14] px-3 py-2 text-sm sm:text-xs text-[#e2e8f0] placeholder:text-[#475569] focus:border-[#3b82f6] focus:outline-none"
             />
           </label>
         </div>
 
-        <label className="flex items-center gap-2.5 text-xs text-zinc-300 cursor-pointer select-none">
+        <label className="flex items-center gap-2.5 text-xs text-[#cbd5e1] cursor-pointer select-none">
           <input
             type="checkbox"
             checked={saveSnapshot}
             onChange={(e) => setSaveSnapshot(e.target.checked)}
-            className="w-4 h-4 rounded border-zinc-700 bg-zinc-950 accent-indigo-500"
+            className="w-4 h-4 rounded border-[#313d50] bg-[#0a0e14] accent-[#3b82f6]"
           />
           Save a copy of the current scenes &amp; script so you can reload it later
         </label>
@@ -525,7 +525,7 @@ export function SchedulePlanner({
           <button
             type="button"
             onClick={() => handleAddPost('scheduled')}
-            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-[#32b69f] px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors cursor-pointer"
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg bg-[#3b82f6] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#60a5fa] transition-colors cursor-pointer"
           >
             <CalendarPlus className="w-4 h-4" />
             Schedule This Video
@@ -533,13 +533,13 @@ export function SchedulePlanner({
           <button
             type="button"
             onClick={() => handleAddPost('draft')}
-            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 rounded-lg border border-[#313d50] bg-[#171e2a] px-4 py-2.5 text-xs font-semibold text-[#e2e8f0] hover:bg-[#1e2736] transition-colors cursor-pointer"
           >
             Save as Plan Draft
           </button>
         </div>
 
-        <p className="text-[11px] text-zinc-500 leading-relaxed">
+        <p className="text-[11px] text-[#64748b] leading-relaxed">
           Your schedule stays saved on this device. For phone alarms when the app is closed, tap &ldquo;.ics&rdquo; on any item to add it to Android/Google Calendar; for hands-free auto-posting, connect an n8n, Make, or Zapier webhook.
         </p>
       </section>
@@ -547,8 +547,8 @@ export function SchedulePlanner({
       {/* Queue List */}
       <section className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <h2 className="text-sm font-semibold text-zinc-200">Content Queue</h2>
-          <div className="grid grid-cols-2 sm:flex items-center gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 w-full sm:w-auto">
+          <h2 className="text-sm font-semibold text-[#e2e8f0]">Content Queue</h2>
+          <div className="grid grid-cols-2 sm:flex items-center gap-0.5 rounded-lg border border-[#232c3b] bg-[#0a0e14] p-0.5 w-full sm:w-auto">
             {([
               { id: 'upcoming', label: `Upcoming (${counts.upcoming})` },
               { id: 'draft', label: `Drafts (${counts.draft})` },
@@ -561,8 +561,8 @@ export function SchedulePlanner({
                 onClick={() => setFilter(tab.id)}
                 className={`min-h-[38px] sm:min-h-0 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   filter === tab.id
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-[#3b82f6] text-white'
+                    : 'text-[#94a3b8] hover:text-[#e2e8f0]'
                 }`}
               >
                 {tab.label}
@@ -572,10 +572,10 @@ export function SchedulePlanner({
         </div>
 
         {filteredPosts.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-zinc-800 bg-[#111116]/60 p-8 text-center space-y-1.5">
-            <Calendar className="w-6 h-6 text-zinc-600 mx-auto" />
-            <p className="text-sm font-medium text-zinc-300">No items in this view yet</p>
-            <p className="text-xs text-zinc-500">
+          <div className="rounded-xl border border-dashed border-[#232c3b] bg-[#11161f]/60 p-8 text-center space-y-1.5">
+            <Calendar className="w-6 h-6 text-[#475569] mx-auto" />
+            <p className="text-sm font-medium text-[#cbd5e1]">No items in this view yet</p>
+            <p className="text-xs text-[#64748b]">
               Schedule the active project above to build your upcoming upload calendar.
             </p>
           </div>
@@ -587,12 +587,12 @@ export function SchedulePlanner({
               return (
                 <article
                   key={post.id}
-                  className="rounded-xl border border-zinc-800 bg-[#111116] p-4 space-y-3"
+                  className="rounded-xl border border-[#232c3b] bg-[#11161f] p-4 space-y-3"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono text-zinc-400">
-                        <span className="text-indigo-300 font-semibold">{post.platform}</span>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono text-[#94a3b8]">
+                        <span className="text-[#93c5fd] font-semibold">{post.platform}</span>
                         <span aria-hidden="true">·</span>
                         <span>{post.quality.toUpperCase()}</span>
                         <span aria-hidden="true">·</span>
@@ -606,7 +606,7 @@ export function SchedulePlanner({
                                 ? 'text-amber-300'
                                 : countdown.isDue
                                   ? 'text-rose-400 font-semibold'
-                                  : 'text-zinc-300'
+                                  : 'text-[#cbd5e1]'
                           }
                         >
                           {post.status === 'posted'
@@ -616,10 +616,10 @@ export function SchedulePlanner({
                               : countdown.label}
                         </span>
                       </div>
-                      <h3 className="text-sm font-semibold text-zinc-100 break-words">
+                      <h3 className="text-sm font-semibold text-[#f1f5f9] break-words">
                         {post.title}
                       </h3>
-                      <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+                      <div className="flex items-center gap-1.5 text-xs text-[#94a3b8]">
                         <Clock className="w-3.5 h-3.5 shrink-0" />
                         <span>{formatDisplayDateTime(post.scheduledAt)}</span>
                       </div>
@@ -630,14 +630,14 @@ export function SchedulePlanner({
                       onClick={() => handleDelete(post.id)}
                       aria-label="Delete scheduled item"
                       title="Delete"
-                      className="self-start w-9 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-500 hover:text-rose-400 cursor-pointer shrink-0"
+                      className="self-start w-9 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-lg border border-[#232c3b] bg-[#0a0e14] text-[#64748b] hover:text-rose-400 cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
                   {post.caption && (
-                    <p className="text-xs text-zinc-400 whitespace-pre-line line-clamp-3">
+                    <p className="text-xs text-[#94a3b8] whitespace-pre-line line-clamp-3">
                       {post.caption}
                     </p>
                   )}
@@ -648,12 +648,12 @@ export function SchedulePlanner({
                     </p>
                   )}
 
-                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 pt-2 border-t border-zinc-800/70">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 pt-2 border-t border-[#232c3b]">
                     {post.status !== 'posted' ? (
                       <button
                         type="button"
                         onClick={() => handleSetStatus(post.id, 'posted')}
-                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3b82f6]/45 bg-[#3b82f6]/12 px-3 py-1.5 text-xs font-medium text-[#dbeafe] hover:bg-[#3b82f6]/20 cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                         <span>Mark Posted</span>
@@ -662,7 +662,7 @@ export function SchedulePlanner({
                       <button
                         type="button"
                         onClick={() => handleSetStatus(post.id, 'scheduled')}
-                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#313d50] bg-[#171e2a] px-3 py-1.5 text-xs font-medium text-[#e2e8f0] hover:bg-[#1e2736] cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                         <span>Move Up</span>
@@ -672,7 +672,7 @@ export function SchedulePlanner({
                     <button
                       type="button"
                       onClick={() => downloadIcsReminder(post)}
-                      className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                      className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#313d50] bg-[#171e2a] px-3 py-1.5 text-xs font-medium text-[#e2e8f0] hover:bg-[#1e2736] cursor-pointer"
                     >
                       <Calendar className="w-3.5 h-3.5 shrink-0" />
                       <span>Reminder (.ics)</span>
@@ -682,7 +682,7 @@ export function SchedulePlanner({
                       type="button"
                       onClick={() => void handleDispatchPostWebhook(post)}
                       disabled={isSending}
-                      className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                      className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#313d50] bg-[#171e2a] px-3 py-1.5 text-xs font-medium text-[#e2e8f0] hover:bg-[#1e2736] cursor-pointer disabled:opacity-50"
                     >
                       {isSending ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -696,7 +696,7 @@ export function SchedulePlanner({
                       <button
                         type="button"
                         onClick={() => onLoadSnapshot(post.projectSnapshot!)}
-                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 cursor-pointer"
+                        className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3b82f6]/45 bg-[#3b82f6]/10 px-3 py-1.5 text-xs font-medium text-[#93c5fd] hover:bg-[#60a5fa]/20 cursor-pointer"
                       >
                         <FolderOpen className="w-3.5 h-3.5 shrink-0" />
                         <span>Load in Editor</span>
@@ -705,7 +705,7 @@ export function SchedulePlanner({
                   </div>
 
                   {actionNotice[post.id] && (
-                    <p className="text-xs text-zinc-400">{actionNotice[post.id]}</p>
+                    <p className="text-xs text-[#94a3b8]">{actionNotice[post.id]}</p>
                   )}
                 </article>
               );
