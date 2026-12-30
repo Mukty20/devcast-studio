@@ -18,11 +18,12 @@ import {
 import type { MusicTrack, MusicVibe, StudioProject } from '../types/studio';
 import { searchTrendingMusic } from '../services/musicService';
 import {
+  alignBeatsToAudio,
+  distributeTranscriptAcrossBeats,
   generateGeminiVoiceover,
   generateHuggingFaceVoiceover,
   measureAudioDuration,
   recommendAudioDirection,
-  syncBeatsToAudioDuration,
   transcribeAudioDetailed,
 } from '../services/ttsService';
 import { audioEngine } from '../engine/audioEngine';
@@ -242,14 +243,20 @@ export function SoundStudio({
       if (result) {
         lastRecordedBlobRef.current = result.blob;
         onVoiceoverChange(result.url, result.blob);
-        const dur = await measureAudioDuration(result.blob);
-        if (dur) {
-          setVoiceDurationSec(dur);
+        const aligned = await alignBeatsToAudio(project.beats, result.blob);
+        if (aligned.duration) {
+          setVoiceDurationSec(aligned.duration);
+          const durById = new Map(aligned.beats.map((b) => [b.id, b.duration]));
           onUpdateProject((prev) => ({
             ...prev,
-            beats: syncBeatsToAudioDuration(prev.beats, dur),
+            beats: aligned.beats.length === prev.beats.length
+              ? prev.beats.map((b, idx) => ({
+                  ...b,
+                  duration: durById.get(b.id) ?? aligned.beats[idx]?.duration ?? b.duration,
+                }))
+              : prev.beats,
           }));
-          setVoStatus(`Gemini voice (${geminiVoice}) ready — synced ${project.beats.length} scenes to ${dur.toFixed(1)}s.`);
+          setVoStatus(`Gemini voice (${geminiVoice}) ready — pause-synced ${project.beats.length} scenes to ${aligned.duration.toFixed(1)}s.`);
         } else {
           setVoStatus(`Gemini voice (${geminiVoice}) ready on timeline.`);
         }
@@ -283,14 +290,20 @@ export function SoundStudio({
       const url = await generateHuggingFaceVoiceover(fullScript, clientToken, hfModel);
       if (url) {
         onVoiceoverChange(url, null);
-        const dur = await measureAudioDuration(url);
-        if (dur) {
-          setVoiceDurationSec(dur);
+        const aligned = await alignBeatsToAudio(project.beats, url);
+        if (aligned.duration) {
+          setVoiceDurationSec(aligned.duration);
+          const durById = new Map(aligned.beats.map((b) => [b.id, b.duration]));
           onUpdateProject((prev) => ({
             ...prev,
-            beats: syncBeatsToAudioDuration(prev.beats, dur),
+            beats: aligned.beats.length === prev.beats.length
+              ? prev.beats.map((b, idx) => ({
+                  ...b,
+                  duration: durById.get(b.id) ?? aligned.beats[idx]?.duration ?? b.duration,
+                }))
+              : prev.beats,
           }));
-          setVoStatus(`Hugging Face voiceover ready — synced scenes to ${dur.toFixed(1)}s.`);
+          setVoStatus(`Hugging Face voiceover ready — pause-synced scenes to ${aligned.duration.toFixed(1)}s.`);
         } else {
           setVoStatus('Hugging Face voiceover ready.');
         }
@@ -329,14 +342,20 @@ export function SoundStudio({
           const url = URL.createObjectURL(blob);
           onVoiceoverChange(url, blob);
           void (async () => {
-            const dur = await measureAudioDuration(blob);
-            if (dur) {
-              setVoiceDurationSec(dur);
+            const aligned = await alignBeatsToAudio(project.beats, blob);
+            if (aligned.duration) {
+              setVoiceDurationSec(aligned.duration);
+              const durById = new Map(aligned.beats.map((b) => [b.id, b.duration]));
               onUpdateProject((prev) => ({
                 ...prev,
-                beats: syncBeatsToAudioDuration(prev.beats, dur),
+                beats: aligned.beats.length === prev.beats.length
+                  ? prev.beats.map((b, idx) => ({
+                      ...b,
+                      duration: durById.get(b.id) ?? aligned.beats[idx]?.duration ?? b.duration,
+                    }))
+                  : prev.beats,
               }));
-              setVoStatus(`Mic voiceover captured — synced scenes to ${dur.toFixed(1)}s.`);
+              setVoStatus(`Mic voiceover captured — pause-synced scenes to ${aligned.duration.toFixed(1)}s.`);
             } else {
               setVoStatus('Mic voiceover captured and attached to timeline.');
             }
@@ -376,21 +395,27 @@ export function SoundStudio({
         return;
       }
 
-      const sentences = transcript
-        .split(/(?<=[.!?])\s+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      if (sentences.length > 0) {
-        onUpdateProject((prev) => {
-          const updatedBeats = prev.beats.map((beat, idx) => ({
-            ...beat,
-            narration: sentences[idx] || (idx === 0 ? transcript : beat.narration),
-          }));
-          return { ...prev, beats: updatedBeats };
-        });
-        setVoStatus('Transcript synced across your scene narration lines.');
+      const distributedBeats = distributeTranscriptAcrossBeats(project.beats, transcript);
+      const aligned = await alignBeatsToAudio(distributedBeats, blob, voiceDurationSec);
+      if (aligned.duration) {
+        setVoiceDurationSec(aligned.duration);
       }
+      const patchById = new Map(aligned.beats.map((b) => [b.id, { narration: b.narration, duration: b.duration }]));
+      onUpdateProject((prev) => ({
+        ...prev,
+        beats:
+          aligned.beats.length === prev.beats.length
+            ? prev.beats.map((b, idx) => {
+                const patch = patchById.get(b.id) ?? aligned.beats[idx];
+                return patch ? { ...b, narration: patch.narration, duration: patch.duration } : b;
+              })
+            : distributeTranscriptAcrossBeats(prev.beats, transcript),
+      }));
+      setVoStatus(
+        aligned.duration
+          ? `Transcript & timings synced across all ${project.beats.length} scenes (${aligned.duration.toFixed(1)}s).`
+          : 'Transcript distributed cleanly across all scene lines.',
+      );
     } finally {
       setTranscribing(false);
     }
@@ -949,14 +974,21 @@ export function SoundStudio({
                 type="button"
                 onClick={() => {
                   void (async () => {
-                    const dur = voiceDurationSec ?? (await measureAudioDuration(voiceoverUrl));
-                    if (dur) {
-                      setVoiceDurationSec(dur);
+                    const source = lastRecordedBlobRef.current ?? voiceoverUrl;
+                    const aligned = await alignBeatsToAudio(project.beats, source, voiceDurationSec);
+                    if (aligned.duration) {
+                      setVoiceDurationSec(aligned.duration);
+                      const durById = new Map(aligned.beats.map((b) => [b.id, b.duration]));
                       onUpdateProject((prev) => ({
                         ...prev,
-                        beats: syncBeatsToAudioDuration(prev.beats, dur),
+                        beats: aligned.beats.length === prev.beats.length
+                          ? prev.beats.map((b, idx) => ({
+                              ...b,
+                              duration: durById.get(b.id) ?? aligned.beats[idx]?.duration ?? b.duration,
+                            }))
+                          : prev.beats,
                       }));
-                      setVoStatus(`Synced ${project.beats.length} scenes cleanly to ${dur.toFixed(1)}s voiceover.`);
+                      setVoStatus(`Pause-synced ${project.beats.length} scenes cleanly to ${aligned.duration.toFixed(1)}s voiceover.`);
                     }
                   })();
                 }}

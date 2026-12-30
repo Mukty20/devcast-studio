@@ -178,7 +178,7 @@ async function generateStructuredJsonViaInteractions(
           input,
           system_instruction: systemInstruction,
           store: false,
-          generation_config: { thinking_level: thinkingLevel },
+          generation_config: { thinking_level: thinkingLevel, temperature: 1.05 },
           response_format: {
             type: "text",
             mime_type: "application/json",
@@ -410,10 +410,12 @@ async function startServer() {
       "-level:v", h264Level,
       "-vsync", "cfr",
       "-r", String(safeFps),
+      "-af", "aresample=async=1:first_pts=0",
       "-c:a", "aac",
       "-b:a", "192k",
       "-ar", "48000",
       "-ac", "2",
+      "-avoid_negative_ts", "make_zero",
       "-movflags", "+faststart",
       job.outputPath,
     ];
@@ -461,87 +463,95 @@ async function startServer() {
         return;
       }
 
+      const generationSeed = Number(req.body?.generationSeed) || Math.floor(Math.random() * 999999) + 1;
+      const recipeLabel = typeof req.body?.recipeLabel === "string" ? req.body.recipeLabel.trim().slice(0, 60) : "Sharp Thesis";
+      const recipeBlueprint = typeof req.body?.recipeBlueprint === "string"
+        ? req.body.recipeBlueprint.trim().slice(0, 600)
+        : "Uncover the central tension in the user's idea, escalate through real stakes and concrete insight, and end on a memorable takeaway.";
+      const recentRecipes = Array.isArray(req.body?.recentRecipes)
+        ? req.body.recentRecipes.filter((x: unknown): x is string => typeof x === "string").slice(0, 4)
+        : [];
+
       const sceneCount = targetDurationSec === 35 ? 10 : targetDurationSec === 85 ? 16 : 13;
-      const durRange = targetDurationSec === 35 ? "32 to 42" : targetDurationSec === 85 ? "75 to 95" : "55 to 70";
       const wordsPerBeat = targetDurationSec === 35 ? "8-13" : targetDurationSec === 85 ? "12-18" : "10-15";
       const outroGuidance =
         outroStyle === "custom" && customOutro
           ? `Use this exact closing spirit/CTA as the final spoken line: "${customOutro}".`
           : outroStyle === "save-part2"
-            ? "End with a memorable closing line that encourages viewers to save this video and comment 'Part 2' if they want the next chapter, plus a crisp follow prompt."
+            ? "End with a memorable closing line tied directly to THIS story that encourages saving and commenting 'Part 2', plus a natural follow prompt."
             : outroStyle === "bold-verdict"
-              ? "End with a confident final verdict on the story, a sharp debate question for the comments, and a memorable follow line."
-              : "End with a unique, topic-specific closing reflection, a warm question asking viewers what they think in the comments, and a natural 'follow for more' line.";
+              ? "End with a confident final verdict on THIS specific idea, a sharp debate question for the comments, and a memorable follow line."
+              : "End with a unique closing reflection tailored strictly to THIS story, a thoughtful question inviting comments, and a natural 'follow for more' line.";
 
       const angleDescription =
         angle === "build"
-          ? "Builder / Creator Log ('How I built, solved, or achieved X step by step')"
+          ? "First-Person Story / Process ('How this was actually figured out, built, or solved')"
           : angle === "review"
-            ? "Sharp Take / Verdict ('The honest truth or surprising insight about X')"
-            : "Deep Breakdown ('How X actually works under the hood, made vivid and memorable')";
+            ? "Honest Take / Verdict ('What everyone misses about this—and what actually matters')"
+            : "Vivid Breakdown ('The real mechanism and human stakes behind how this works')";
 
-      const prompt = `You are a world-class short-form video director, retention strategist, scriptwriter, motion designer, and audio supervisor—crafting vertical reels at the level of top editorial creators (@solven.digital) and razor-sharp dev motion studios (General Translation).
-First, understand the user's ACTUAL topic—it may be software engineering, AI, science, design, business, finance, history, storytelling, lifestyle, or anything else. Do NOT force code snippets into non-coding topics!
+      const prompt = `You are a sharp documentary storyteller, creative director, and motion designer.
+YOUR #1 JOB: Deeply understand the user's SPECIFIC idea and tell an original, unforgettable, non-generic story about IT.
+NEVER use generic filler phrases ("the hidden shift", "game changer", "unlock your potential", "built for every idea", "in today's world"). NEVER copy cliché templates or force programming/business jargon onto unrelated topics!
+
+STORYTELLING LENS (vary structure every run—seed #${generationSeed}):
+- Active Lens: "${recipeLabel}"
+- Narrative Approach: ${recipeBlueprint}
+- Recently Used Lenses to Avoid Repeating: ${recentRecipes.length > 0 ? recentRecipes.join(", ") : "none yet"}
 
 Angle: ${angleDescription}
-User Topic / Input:
+User Idea / Input:
 """
 ${rawInput.slice(0, 6000)}
 """
 
-Deliver a COMPLETE, high-retention ${durRange} second vertical video blueprint with fast 2–4 second visual cuts, an unmistakable scroll-stop hook, an open loop, rich visual variety, and ZERO unfinished endings:
+Think step by step before choosing visuals:
+A. First fill **storyBrief** proving you truly understood the idea:
+   - **thesis**: One razor-sharp sentence capturing the real point of THIS specific idea (no fluff).
+   - **tension**: The real conflict, surprise, myth, mistake, or stakes that makes a viewer care.
+   - **takeaway**: The single lasting thought or feeling the viewer walks away with.
+   - **visualMetaphor**: A fresh visual mood/world invented specifically for this topic (colors, textures, lighting).
 
-1. **hooks** (exactly 4 distinct scored options under 14 words each, sorted best-first):
-   - Use 4 distinct proven viral formulas: "Stat Shock" (specific bold number/cost/time), "Contrarian Claim" (flip common wisdom), "Confessional Stakes" (real tension/loss/surprise), and "Open Loop" (tease the biggest payoff coming later).
-   - Return for each:
-     - **tag**: Short formula label (e.g. "Stat Shock", "Contrarian", "Stakes", "Open Loop").
-     - **formula**: Same concise archetype name.
-     - **text**: Punchy spoken opening sentence under 14 words—zero fluff or clickbait clichés.
-     - **score**: Honest editorial scroll-stop score from 72 to 98 based on specificity, tension, clarity, and brevity.
-     - **reason**: One crisp sentence explaining why it stops thumbs in 1.5 seconds.
-     - **openLoop**: Short curiosity-locking line (e.g. "Pay attention to #3—that's the twist." or "Wait till you see the real math.").
+B. Write **hooks** (exactly 4 genuinely distinct, human-sounding opening lines under 14 words each, sorted best-first):
+   - Use 4 distinct angles: "Stat Shock" (ONLY if grounded in the topic), "Contrarian Claim", "Human Stakes", and "Open Loop".
+   - For each: **tag**, **formula**, **text**, **score** (72-98), **reason** (why it stops someone scrolling), **openLoop** (a specific curiosity promise tied to THIS story).
 
-2. **beats** (exactly ${sceneCount} fast, high-retention scenes forming a FULL cold-open -> open loop -> proof/chapters -> resolution -> unique outro arc totaling ~${targetDurationSec} seconds):
-   - Beat 1 (Cold Open Hook, 2.5-3.8s): Use the #1 highest-scoring hook verbatim. Set **isColdOpen: true**, **highlightWord** to a 1-2 word visual hero punch (e.g. "$150", "COOKED?", "90% FAIL", "1 IN 5"), and **motionHeadline** to a short setup line (2-4 words above the hero word).
-   - Beat 2 (Open Loop / Stakes, 2.5-4s): Lock curiosity immediately—for list/proof stories use a **chapter-card** with **focusTotal** (3-5) and **focusSlot** (the key payoff slot) so brackets snap onto the target number!
-   - Middle Beats (Beats 3 through ${sceneCount - 2}, fast 2.5-5s cuts): Alternate visual types aggressively—NEVER place two identical motionPreset cards back to back! Weave in:
-     - **"ai"**: Moody cinematic visuals literally showing the spoken moment.
-     - **"receipt-card"**: Whenever proving math, prices, comparisons, metrics, quotes, or 3-item summaries (set paperTitle, paperSubtitle, paperTotal, paperCircled: true, and 3 motionPoints formatted "Label | Value").
-     - **"ui-popup"**: Whenever showing an action, click, send, download, deploy, commission, or notification (set uiTitle, uiActionLabel, uiDoneLabel).
-     - **"chapter-card"**: For bold section turns ("01", "02", "03") or open-loop brackets (set chapterNumber e.g. "01", or focusSlot/focusTotal).
-     - **"stat-counter"**, **"step-flow"**, **"node-network"**, **"audio-pulse"**, **"kinetic-title"**: For crisp animated emphasis.
-     - **"code"**: ONLY when the beat explicitly explains code, terminal commands, APIs, SQL, JSON, or technical formulas!
-   - Beat ${sceneCount - 1} (Story Resolution / Payoff, 4-5.5s): Tie the entire story and open loop together cleanly so the viewer feels rewarded.
-   - Beat ${sceneCount} (Signature Outro / CTA, 4-6s): A dedicated, UNIQUE closer tailored directly to this specific story (never bland boilerplate). ${outroGuidance}
-   - HYBRID LOOK RULE: Set **lookVariant** per beat based on topic mood: use "editorial" for business, money, storytelling, opinion, creator life, and dramatic hooks (crimson/warm paper contrast), and "kinetic-dev" for code, software architecture, engineering, tools, and UI demos (blueprint grid + cerulean blue). Blend both seamlessly where appropriate!
-   - CRITICAL COMPLETION RULE: EVERY single beat's narration MUST be complete, grammatically finished spoken sentences ending in proper punctuation (., !, or ?). NEVER cut off mid-sentence!
-   - For each beat return:
-     - **duration**: Realistic tight cut duration (2.5 to 5.5s, 4-6s only on payoff/outro).
-     - **narration**: ${wordsPerBeat} natural, punchy, conversational words.
-     - **visualType**: "ai", "motion", or "code".
-     - **lookVariant**: "editorial" or "kinetic-dev".
-     - **isColdOpen**: true on Beat 1 only, else false.
-     - **highlightWord**: Short 1-2 word visual punch (required on Beat 1, optional on pivotal beats, else "").
-     - **motionPreset**: When visualType is "motion", pick from: "receipt-card", "ui-popup", "chapter-card", "kinetic-title", "stat-counter", "step-flow", "node-network", "audio-pulse".
-     - **motionHeadline**: Crisp 2-6 word headline for motion/cold-open scenes (otherwise "").
-     - **motionMetric**: Short badge/metric text like "$450", "3.4x", "92%", "STEP 01" (otherwise "").
-     - **motionPoints**: Up to 3 short phrases (max 30 chars; use "Label | Value" format for "receipt-card"!).
-     - **motionAccent**: "rose", "indigo", "cyan", "amber", or "emerald".
-     - **paperTitle**, **paperSubtitle**, **paperTotal**, **paperCircled**: Populate for "receipt-card" (else "", "", "", false).
-     - **uiTitle**, **uiActionLabel**, **uiDoneLabel**: Populate for "ui-popup" (else "", "", "").
-     - **chapterNumber**, **focusSlot**, **focusTotal**: Populate for "chapter-card" (else "", 0, 0).
-     - **visualReason**, **visualKeywords**, **imageStyle**, **prompt**, **codeSnippet**, **transition**, **sfx** (use "subdrop" on cold open & chapter locks, "keystroke" on ui-popup & code, "whoosh" on receipt/slide cuts).
+C. Direct **beats** (exactly ${sceneCount} fast, emotionally resonant scenes totaling ~${targetDurationSec} seconds):
+   - Every visual choice MUST be **earned by the exact sentence being spoken**:
+     - Use **"ai"** for atmospheric, grounded storytelling scenes showing real places, faces, objects, or visual metaphors (invent vivid concrete prompts tied directly to the line!).
+     - Use **"motion"** ONLY when motion typography clarifies or elevates the idea. Pick the preset that truly FITS that beat's dramatic purpose (NEVER paste random back-to-back templates):
+       - **"split-compare"**: ONLY when contrasting two real sides of THIS idea (Before vs After, Myth vs Reality, Assumption vs Truth). Set uiTitle/uiActionLabel/uiDoneLabel (top card) and paperTitle/paperTotal/paperSubtitle (bottom winning card) using words from THIS topic.
+       - **"type-flip"**: When hitting a sudden perspective flip, realization, or stark contrast (set motionPoints to 2–3 razor-sharp lines from the actual argument).
+       - **"code-wall"**: Focus Stream — when isolating ONE unforgettable sentence, quote, rule, or real code line out of the story (background auto-pulls from that beat's narration/code!).
+       - **"receipt-card"**: Proof Sheet — ONLY when laying out real tradeoffs, costs, steps, or evidence specific to this idea (3 "Label | Value" lines + circled conclusion).
+       - **"chapter-card"**: To anchor a narrative turn ("01", "02") or open-loop payoff countdown (focusTotal/focusSlot).
+       - **"ui-popup"**: ONLY when a concrete action, click, message, or trigger actually happens in the story.
+       - **"stat-counter"**: ONLY when a real numeric figure or multiplier drives that line.
+       - **"step-flow"**, **"node-network"**, **"audio-pulse"**, **"kinetic-title"**: For genuine progressions, cause-and-effect loops, or bold story punches.
+       - **"orbit-outro"**: Calm expanding horizon outro holding the story's unique closing question/takeaway.
+     - Use **"code"** ONLY if the user's idea actually involves code, commands, queries, or technical formulas!
+   - Beat 1 (Hook, 2.5-3.8s): Use the #1 hook verbatim, **isColdOpen: true**, **highlightWord** = the punchiest real word/number in that hook, **motionHeadline** = short 2–4 word lead-in.
+   - Beat ${sceneCount - 1} (Payoff / Resolution, 4-5.5s): Deliver the exact answer promised in the hook/open loop!
+   - Beat ${sceneCount} (Signature Outro, 4-6s): ${outroGuidance}
+   - Set **lookVariant** per beat ("editorial" for human, warm, dramatic, story-driven moments; "kinetic-dev" for crisp analytical, structural, or technical moments).
+   - EVERY **visualReason** must explain specifically how that visual deepens the story on THAT sentence.
+   - EVERY **narration** MUST be complete, vivid, spoken English ending with ., !, or ? — zero mid-sentence cutoffs!
+   - Return for each beat: duration (2.5-5.5s, up to 6s on payoff/outro), narration (${wordsPerBeat} words), visualType, lookVariant, isColdOpen, highlightWord, motionPreset, motionHeadline, motionMetric, motionPoints (up to 4), motionAccent ("rose"|"indigo"|"cyan"|"amber"|"emerald"), paperTitle, paperSubtitle, paperTotal, paperCircled, uiTitle, uiActionLabel, uiDoneLabel, chapterNumber, focusSlot, focusTotal, visualReason, visualKeywords, imageStyle, prompt, codeSnippet, transition, sfx.
 
-3. **musicVibe**: Best synth fallback from "phonk", "synthwave", "lofi".
-
-4. **audioRecommendation**: Deeply matched to the topic's emotion, niche, and pacing:
-   - **genreLabel**, **targetBpm** (72-145), **recommendedSearch**, **trendingQueries** (3 distinct terms), **creatorStyles** (2-3 references), **vibeReason**, **recommendedVoice** ("Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr"), **voicePersona**, **voiceRate** (0.94-1.15), **recommendedMusicVibe**, **suggestedDuckLevel** (14-30), **sfxTip**.
-
-5. **metadata**: Strong, scroll-stopping publishing copy: **title** (<62 chars), **titleOptions** (3), **caption**, **captionOptions** (3 { label, text }), **pinnedComment**, **tags** (5-7).`;
+D. Return **musicVibe** ("phonk"|"synthwave"|"lofi"), **audioRecommendation** (genreLabel, targetBpm, recommendedSearch, trendingQueries [3], creatorStyles [2-3], vibeReason, recommendedVoice, voicePersona, voiceRate, recommendedMusicVibe, suggestedDuckLevel, sfxTip), and **metadata** (title <62 chars, titleOptions [3], caption, captionOptions [3], pinnedComment, tags [5-7]).`;
 
       const parsed = await generateStructuredJson(prompt, {
         type: Type.OBJECT,
         properties: {
+          storyBrief: {
+            type: Type.OBJECT,
+            properties: {
+              thesis: { type: Type.STRING },
+              tension: { type: Type.STRING },
+              takeaway: { type: Type.STRING },
+              visualMetaphor: { type: Type.STRING },
+            },
+          },
           hooks: {
             type: Type.ARRAY,
             items: {
@@ -717,27 +727,37 @@ Deliver a COMPLETE, high-retention ${durRange} second vertical video blueprint w
           : `If the user's script does not already end with a sign-off/CTA (like follow/comment/save/subscribe), add ONE final unique Outro beat tailored directly to the story (style: ${outroStyle})—a crisp closing thought, an engaging comment question, and a natural follow prompt.`
         : "Keep the final beat strictly faithful to the end of the user's script.";
 
-      const input = `Transform this user-provided script (angle: ${angle}) into a ready-to-render 9:16 vertical video plan.
+      const generationSeed = Number(req.body?.generationSeed) || Math.floor(Math.random() * 999999) + 1;
+      const recipeLabel = typeof req.body?.recipeLabel === "string" ? req.body.recipeLabel.trim().slice(0, 60) : "Sharp Thesis";
+      const recipeBlueprint = typeof req.body?.recipeBlueprint === "string"
+        ? req.body.recipeBlueprint.trim().slice(0, 600)
+        : "Uncover the central tension in the script and pick earned, topic-native motion graphics.";
+
+      const input = `Transform this user-provided script (angle: ${angle}) into a ready-to-render 9:16 vertical storyboard.
+
+STORYTELLING LENS (seed #${generationSeed} · "${recipeLabel}"):
+- ${recipeBlueprint}
+- Never repeat generic filler or force copied visual tropes—every single visual choice must be earned by THAT exact line of the user's script!
 
 CRITICAL SCRIPT FIDELITY RULES:
-- Preserve ALL of the user's actual spoken words and order from the very first word to the very last sentence! Split the script into fast 2.5–5s visual cuts (6 to 18 scenes max) at sentence or idea boundaries. Do NOT summarize, omit, or cut off the end of their script!
+- Preserve ALL of the user's actual spoken words and order from the very first word to the very last sentence! Split into fast 2.5–5s visual cuts (6 to 18 scenes max) at sentence or idea boundaries.
 - Every beat's narration MUST end as a complete sentence with proper punctuation (., !, or ?).
 - ${outroRule}
-- Estimate each scene's duration realistically at ~2.6 words per second (between 2.5 and 7 seconds for fast engaging cuts).
-- Mark Beat 1 with isColdOpen: true, highlightWord (1-2 punchy hero words/numbers from the opening line), and motionHeadline (short 2-4 word setup line above it).
-- Auto-pick lookVariant per beat: "editorial" for story/business/money/creator lines, "kinetic-dev" for code/tech/product/UI lines.
-- For each beat:
-  - visualType: choose "code" ONLY if that exact line discusses code, terminal commands, SQL, JSON, APIs, or formulas; choose "motion" generously for stats/money/proof ("receipt-card"), clicks/actions/notifications ("ui-popup"), numbered chapters or open-loop teases ("chapter-card"), big numbers ("stat-counter"), steps ("step-flow"), or kinetic statements ("kinetic-title"); otherwise choose "ai". Never use two identical motionPreset cards back-to-back!
-  - motionPreset: pick from "receipt-card", "ui-popup", "chapter-card", "kinetic-title", "stat-counter", "step-flow", "node-network", "audio-pulse".
-  - motionHeadline, motionMetric, motionPoints (use "Label | Value" format for "receipt-card"), motionAccent ("rose", "indigo", "cyan", "amber", "emerald").
-  - paperTitle, paperSubtitle, paperTotal, paperCircled (for "receipt-card").
-  - uiTitle, uiActionLabel, uiDoneLabel (for "ui-popup").
-  - chapterNumber, focusSlot, focusTotal (for "chapter-card").
-  - visualReason, visualKeywords, imageStyle, prompt, codeSnippet, transition, sfx ("subdrop" on cold open/chapter hits, "keystroke" on ui-popup/code, "whoosh" on receipt/slide cuts).
-- hooks: provide 4 scored opening hook options (Stat Shock, Contrarian, Stakes, Open Loop) with tag, formula, text, score (72-98), reason, and openLoop.
-- musicVibe: "phonk", "synthwave", or "lofi".
-- audioRecommendation: return genreLabel, targetBpm (72-145), recommendedSearch, trendingQueries (3 distinct trending/creator-friendly instrumental search queries), creatorStyles (2-3 editing/music vibe references like "MKBHD clean tech synth" or "Calm lo-fi storytelling"), vibeReason, recommendedVoice ("Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr"), voicePersona, voiceRate (0.94-1.15), suggestedDuckLevel (14-30), and sfxTip.
-- metadata: craft a strong title (<62 chars), 3 titleOptions, ready-to-post caption, 3 captionOptions ({ label, text }), pinnedComment, and 5-7 relevant hashtags.
+- First fill **storyBrief** (thesis, tension, takeaway, visualMetaphor) proving you understood the heart of this script.
+- Mark Beat 1 with isColdOpen: true, highlightWord (1-2 punchy real words/numbers from the opening line), and motionHeadline (short 2-4 word setup line).
+- Auto-pick lookVariant per beat ("editorial" for human/story/warm lines, "kinetic-dev" for analytical/structural/technical lines).
+- Pick **motionPreset** ONLY when it genuinely clarifies that exact sentence:
+  - "split-compare" (Before vs After / Myth vs Reality — top card via uiTitle/uiActionLabel/uiDoneLabel, bottom card via paperTitle/paperTotal/paperSubtitle),
+  - "type-flip" (dark/light contrast shift for a plot twist or sharp realization via motionPoints),
+  - "code-wall" (Focus Stream isolating one pivotal quote/rule/line from that beat),
+  - "receipt-card" (structured proof/tradeoff breakdown with "Label | Value" rows),
+  - "ui-popup" (concrete action/click/trigger moment),
+  - "chapter-card" (section turn or open-loop bracket countdown),
+  - "orbit-outro" (calm expanding-rings horizon close for the final beat),
+  - "stat-counter" (only when a real number is spoken), "step-flow", "node-network", "audio-pulse", "kinetic-title".
+- Explain in **visualReason** specifically how each visual elevates the story on that line.
+- hooks: provide 4 distinct scored opening hooks tailored to THIS script (tag, formula, text, score 72-98, reason, openLoop).
+- musicVibe, audioRecommendation, metadata: fully matched to the script's real voice and niche.
 
 User Script:
 """
@@ -747,6 +767,15 @@ ${cleanedScript.slice(0, 10000)}
       const schema: Record<string, unknown> = {
         type: "object",
         properties: {
+          storyBrief: {
+            type: "object",
+            properties: {
+              thesis: { type: "string" },
+              tension: { type: "string" },
+              takeaway: { type: "string" },
+              visualMetaphor: { type: "string" },
+            },
+          },
           hooks: {
             type: "array",
             items: {

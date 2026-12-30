@@ -50,15 +50,45 @@ export async function measureAudioDuration(source: Blob | string): Promise<numbe
   });
 }
 
-function getSpeechWeight(text: string): number {
+export interface AudioSpeechEnvelope {
+  duration: number;
+  frameSec: number;
+  rms: Float32Array;
+  noiseFloor: number;
+  speechPeak: number;
+  speechThreshold: number;
+  /** Real acoustic pause centers (seconds) ordered ascending. */
+  pauses: Array<{ time: number; strength: number; duration: number }>;
+}
+
+/**
+ * Estimate how long a word/phrase takes to speak naturally.
+ * Combines syllable-group count, a short-word floor, and punctuation pauses.
+ */
+function countSyllableProxy(word: string): number {
+  const clean = word.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!clean) return 0;
+  if (/^\d+$/.test(clean)) return Math.max(1, clean.length * 0.9);
+  if (clean.length <= 3) return 1;
+  const groups = clean.match(/[aeiouy]+/g);
+  let count = groups ? groups.length : 1;
+  if (clean.endsWith('e') && count > 1 && !clean.endsWith('le')) count -= 1;
+  return Math.max(1, count);
+}
+
+export function getSpeechWeight(text: string): number {
   const clean = text.trim();
-  if (!clean) return 2;
+  if (!clean) return 1.5;
   const words = clean.split(/\s+/).filter(Boolean);
-  const charWeight = clean.replace(/\s+/g, '').length * 0.14;
-  const pauseBonus =
-    (clean.match(/[.!?]/g)?.length ?? 0) * 1.1 +
-    (clean.match(/[,;:—–-]/g)?.length ?? 0) * 0.45;
-  return Math.max(1.5, words.length + charWeight * 0.35 + pauseBonus);
+  let weight = 0;
+  for (const w of words) {
+    const syl = countSyllableProxy(w);
+    // Floor of 0.85 prevents short words ("I", "a", "to") from vanishing instantly.
+    weight += Math.max(0.85, syl * 0.72 + 0.35);
+    if (/[.!?]["'”’)\]]*$/.test(w)) weight += 1.45;
+    else if (/[,;:—–-]["'”’)\]]*$/.test(w)) weight += 0.65;
+  }
+  return Math.max(1.5, weight);
 }
 
 export function syncBeatsToAudioDuration(beats: Beat[], totalAudioSec: number): Beat[] {
@@ -68,19 +98,17 @@ export function syncBeatsToAudioDuration(beats: Beat[], totalAudioSec: number): 
   const weights = beats.map((b) => getSpeechWeight(b.narration));
   const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
   const rawDurations = weights.map((w) => (w / totalWeight) * totalAudioSec);
-  const minDur = Math.min(1.4, totalAudioSec / beats.length);
+  const minDur = Math.min(1.1, totalAudioSec / beats.length);
 
   const clamped = rawDurations.map((d) => Math.max(minDur, d));
   const clampedSum = clamped.reduce((sum, d) => sum + d, 0) || 1;
-  const normalized = clamped.map((d) => Number(((d / clampedSum) * totalAudioSec).toFixed(1)));
+  // Use 0.01s precision to prevent cumulative rounding drift across 12–16 scenes.
+  const normalized = clamped.map((d) => Math.round(((d / clampedSum) * totalAudioSec) * 100) / 100);
 
-  // Adjust final scene so total matches exact voiceover duration cleanly
-  const sumExceptLast = normalized
-    .slice(0, -1)
-    .reduce((sum, d) => sum + d, 0);
+  const sumExceptLast = normalized.slice(0, -1).reduce((sum, d) => sum + d, 0);
   normalized[normalized.length - 1] = Math.max(
-    0.8,
-    Number((totalAudioSec - sumExceptLast).toFixed(1)),
+    0.5,
+    Math.round((totalAudioSec - sumExceptLast) * 100) / 100,
   );
 
   return beats.map((beat, idx) => ({
@@ -88,6 +116,370 @@ export function syncBeatsToAudioDuration(beats: Beat[], totalAudioSec: number): 
     duration: normalized[idx],
   }));
 }
+
+/**
+ * Decode an audio source into a lightweight 50fps RMS energy envelope with
+ * detected silence/pause valleys for true acoustic alignment.
+ */
+export async function extractSpeechEnvelope(
+  source: Blob | string,
+  frameSec = 0.02,
+): Promise<AudioSpeechEnvelope | null> {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+
+  let ctx: AudioContext | null = null;
+  try {
+    const arrBuf =
+      source instanceof Blob
+        ? await source.arrayBuffer()
+        : await fetch(source).then((r) => {
+            if (!r.ok) throw new Error('Audio fetch failed');
+            return r.arrayBuffer();
+          });
+
+    ctx = new AudioCtx();
+    const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+    const duration = decoded.duration;
+    if (!Number.isFinite(duration) || duration < 0.25) return null;
+
+    const sampleRate = decoded.sampleRate;
+    const numChannels = decoded.numberOfChannels;
+    const totalSamples = decoded.length;
+    const frameSamples = Math.max(1, Math.round(sampleRate * frameSec));
+    const frameCount = Math.ceil(totalSamples / frameSamples);
+    const rms = new Float32Array(frameCount);
+
+    // Mix down channels in-place into RMS per frame.
+    const channels: Float32Array[] = [];
+    for (let c = 0; c < numChannels; c++) {
+      channels.push(decoded.getChannelData(c));
+    }
+
+    for (let f = 0; f < frameCount; f++) {
+      const start = f * frameSamples;
+      const end = Math.min(totalSamples, start + frameSamples);
+      let sumSq = 0;
+      const len = Math.max(1, end - start);
+      for (let i = start; i < end; i++) {
+        let s = 0;
+        for (let c = 0; c < numChannels; c++) s += channels[c][i];
+        s /= numChannels;
+        sumSq += s * s;
+      }
+      rms[f] = Math.sqrt(sumSq / len);
+    }
+
+    // Light 3-frame smoothing removes single-frame plosive dropouts.
+    const smooth = new Float32Array(frameCount);
+    for (let f = 0; f < frameCount; f++) {
+      const prev = rms[Math.max(0, f - 1)];
+      const curr = rms[f];
+      const next = rms[Math.min(frameCount - 1, f + 1)];
+      smooth[f] = prev * 0.25 + curr * 0.5 + next * 0.25;
+    }
+
+    const sorted = Array.from(smooth).sort((a, b) => a - b);
+    const noiseFloor = sorted[Math.floor(sorted.length * 0.12)] ?? 0.002;
+    const speechPeak = sorted[Math.floor(sorted.length * 0.90)] ?? 0.12;
+    const dynamicRange = Math.max(0.005, speechPeak - noiseFloor);
+    const speechThreshold = noiseFloor + dynamicRange * 0.18;
+    const pauseThreshold = noiseFloor + dynamicRange * 0.22;
+
+    // Detect contiguous quiet regions (>= 80ms) as candidate sentence/clause pauses.
+    const pauses: Array<{ time: number; strength: number; duration: number }> = [];
+    let pStart = -1;
+    let pMin = 1;
+    for (let f = 0; f < frameCount; f++) {
+      if (smooth[f] <= pauseThreshold) {
+        if (pStart === -1) {
+          pStart = f;
+          pMin = smooth[f];
+        } else if (smooth[f] < pMin) {
+          pMin = smooth[f];
+        }
+      } else if (pStart !== -1) {
+        const lenFrames = f - pStart;
+        const pDur = lenFrames * frameSec;
+        // Skip leading/trailing margins; keep internal pauses >= 80ms.
+        if (pDur >= 0.08 && pStart > 2 && f < frameCount - 2) {
+          const centerFrame = pStart + lenFrames * 0.5;
+          const depth = Math.max(0, Math.min(1, (pauseThreshold - pMin) / Math.max(0.002, pauseThreshold)));
+          const strength = Math.min(2.5, (pDur / 0.28) * 0.7 + depth * 0.9);
+          pauses.push({ time: centerFrame * frameSec, strength, duration: pDur });
+        }
+        pStart = -1;
+      }
+    }
+
+    return {
+      duration,
+      frameSec,
+      rms: smooth,
+      noiseFloor,
+      speechPeak,
+      speechThreshold,
+      pauses,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (ctx) {
+      await ctx.close().catch(() => undefined);
+    }
+  }
+}
+
+/**
+ * Snap beat boundaries monotonically to real acoustic pauses in the voiceover
+ * using weighted local alignment, preventing cumulative scene/caption drift.
+ */
+export function alignBeatsToEnvelope(
+  beats: Beat[],
+  envelope: AudioSpeechEnvelope,
+): Beat[] {
+  const n = beats.length;
+  if (n === 0 || envelope.duration <= 0.5) return beats;
+  if (n === 1) {
+    return [{ ...beats[0], duration: Math.round(envelope.duration * 100) / 100 }];
+  }
+
+  const weights = beats.map((b) => getSpeechWeight(b.narration));
+  const totalWeight = weights.reduce((s, w) => s + w, 0) || 1;
+  const totalDur = envelope.duration;
+
+  // Compute expected boundary times [0, t1, t2, ..., t_{n-1}, totalDur]
+  const expected: number[] = [0];
+  let acc = 0;
+  for (let i = 0; i < n - 1; i++) {
+    acc += (weights[i] / totalWeight) * totalDur;
+    expected.push(acc);
+  }
+  expected.push(totalDur);
+
+  const minSegDur = Math.min(0.9, (totalDur / n) * 0.45);
+  const chosen: number[] = [0];
+
+  for (let i = 1; i < n; i++) {
+    const expTime = expected[i];
+    const prevBound = chosen[i - 1];
+    const segExp = expected[i] - expected[i - 1];
+    const nextExp = expected[i + 1] - expected[i];
+    const searchWindow = Math.max(0.55, Math.min(1.65, Math.min(segExp, nextExp) * 0.65));
+
+    const minAllowed = prevBound + minSegDur;
+    const maxAllowed = totalDur - minSegDur * (n - i);
+
+    let bestTime = Math.max(minAllowed, Math.min(maxAllowed, expTime));
+    let bestScore = -Infinity;
+
+    for (const p of envelope.pauses) {
+      if (p.time < minAllowed || p.time > maxAllowed) continue;
+      const dist = Math.abs(p.time - expTime);
+      if (dist > searchWindow) continue;
+      // Favor strong pauses close to the expected speech-weight boundary.
+      const distPenalty = (dist / searchWindow) * 1.15;
+      const score = p.strength - distPenalty;
+      if (score > bestScore) {
+        bestScore = score;
+        bestTime = p.time;
+      }
+    }
+
+    // Only accept pause snap if it's genuinely better than staying at expected.
+    if (bestScore < 0.05) {
+      bestTime = Math.max(minAllowed, Math.min(maxAllowed, expTime));
+    }
+    chosen.push(bestTime);
+  }
+  chosen.push(totalDur);
+
+  const rounded: number[] = [];
+  let used = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const d = Math.max(0.5, Math.round((chosen[i + 1] - chosen[i]) * 100) / 100);
+    rounded.push(d);
+    used += d;
+  }
+  rounded.push(Math.max(0.5, Math.round((totalDur - used) * 100) / 100));
+
+  return beats.map((beat, idx) => ({
+    ...beat,
+    duration: rounded[idx],
+  }));
+}
+
+/**
+ * Align beats directly to an audio Blob/URL using real acoustic pause detection,
+ * falling back cleanly to improved syllable-weighted timing if decoding fails.
+ */
+export async function alignBeatsToAudio(
+  beats: Beat[],
+  source: Blob | string,
+  fallbackDurationSec?: number | null,
+): Promise<{ beats: Beat[]; duration: number | null; envelope: AudioSpeechEnvelope | null }> {
+  const envelope = await extractSpeechEnvelope(source);
+  if (envelope) {
+    return {
+      beats: alignBeatsToEnvelope(beats, envelope),
+      duration: envelope.duration,
+      envelope,
+    };
+  }
+  const dur = fallbackDurationSec ?? (await measureAudioDuration(source));
+  if (dur) {
+    return {
+      beats: syncBeatsToAudioDuration(beats, dur),
+      duration: dur,
+      envelope: null,
+    };
+  }
+  return { beats, duration: null, envelope: null };
+}
+
+/**
+ * Build a cumulative active-speech curve (0..1) inside [startSec, endSec].
+ * Silences advance slowly while spoken frames advance proportionally so
+ * captions hold naturally during real pauses and pop exactly when speech resumes.
+ */
+export function buildBeatSpeechCurve(
+  envelope: AudioSpeechEnvelope,
+  startSec: number,
+  endSec: number,
+): Float32Array | null {
+  const fStart = Math.max(0, Math.floor(startSec / envelope.frameSec));
+  const fEnd = Math.min(envelope.rms.length, Math.ceil(endSec / envelope.frameSec));
+  const count = fEnd - fStart;
+  if (count < 4) return null;
+
+  const curve = new Float32Array(count);
+  const threshold = envelope.speechThreshold;
+  const peak = Math.max(threshold + 0.01, envelope.speechPeak);
+  let total = 0;
+
+  for (let i = 0; i < count; i++) {
+    const val = envelope.rms[fStart + i];
+    // Silences get tiny weight (0.04) so captions pause naturally instead of racing ahead.
+    const activity = val <= threshold
+      ? 0.04
+      : Math.min(1.0, 0.35 + ((val - threshold) / (peak - threshold)) * 0.65);
+    total += activity;
+    curve[i] = total;
+  }
+
+  if (total <= 0.1) return null;
+  for (let i = 0; i < count; i++) {
+    curve[i] /= total;
+  }
+  return curve;
+}
+
+export function sampleSpeechCurve(curve: Float32Array | null | undefined, linearProgress: number): number {
+  const p = Math.max(0, Math.min(1, linearProgress));
+  if (!curve || curve.length < 2) return p;
+  const fIdx = p * (curve.length - 1);
+  const i0 = Math.floor(fIdx);
+  const i1 = Math.min(curve.length - 1, i0 + 1);
+  const frac = fIdx - i0;
+  return curve[i0] * (1 - frac) + curve[i1] * frac;
+}
+
+/**
+ * Distribute a full spoken transcript across all storyboard beats proportionally
+ * without dropping trailing sentences or leaving stale narration on later beats.
+ */
+export function distributeTranscriptAcrossBeats(beats: Beat[], transcript: string): Beat[] {
+  const clean = transcript.replace(/\s+/g, ' ').trim();
+  if (beats.length === 0 || !clean) return beats;
+  if (beats.length === 1) {
+    return [{ ...beats[0], narration: clean }];
+  }
+
+  // Split by sentences first; if fewer sentences than beats, split cleanly by words.
+  const sentences = clean
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (sentences.length === beats.length) {
+    return beats.map((beat, idx) => ({ ...beat, narration: sentences[idx] }));
+  }
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length <= beats.length) {
+    return beats.map((beat, idx) => ({
+      ...beat,
+      narration: words[idx] || beat.narration,
+    }));
+  }
+
+  const targetWeights = beats.map((b) => Math.max(1, getSpeechWeight(b.narration)));
+  const totalTarget = targetWeights.reduce((s, w) => s + w, 0) || beats.length;
+
+  const chunks: string[] = [];
+  let cursor = 0;
+
+  if (sentences.length >= beats.length) {
+    // Group all sentences proportionally across beats (zero dropped sentences).
+    const sentWeights = sentences.map((s) => Math.max(1, s.split(/\s+/).length));
+    const totalSentW = sentWeights.reduce((s, w) => s + w, 0) || sentences.length;
+    let runningSentW = 0;
+    let runningBeatW = 0;
+
+    for (let i = 0; i < beats.length; i++) {
+      runningBeatW += targetWeights[i];
+      const targetRatio = runningBeatW / totalTarget;
+      const start = cursor;
+      if (i === beats.length - 1) {
+        cursor = sentences.length;
+      } else {
+        const remainingBeats = beats.length - i - 1;
+        while (cursor < sentences.length - remainingBeats) {
+          const nextRatio = (runningSentW + sentWeights[cursor]) / totalSentW;
+          if (cursor > start && Math.abs(nextRatio - targetRatio) > Math.abs(runningSentW / totalSentW - targetRatio)) {
+            break;
+          }
+          runningSentW += sentWeights[cursor];
+          cursor += 1;
+        }
+      }
+      chunks.push(sentences.slice(start, cursor).join(' '));
+    }
+  } else {
+    // Fewer sentences than beats: distribute by word count respecting punctuation hints.
+    let runningBeatW = 0;
+    for (let i = 0; i < beats.length; i++) {
+      runningBeatW += targetWeights[i];
+      const start = cursor;
+      if (i === beats.length - 1) {
+        cursor = words.length;
+      } else {
+        const idealEnd = Math.round((runningBeatW / totalTarget) * words.length);
+        const remainingBeats = beats.length - i - 1;
+        let end = Math.max(start + 1, Math.min(words.length - remainingBeats, idealEnd));
+        // Nudge up to ±2 words onto a natural sentence/comma boundary.
+        for (const delta of [0, 1, -1, 2, -2]) {
+          const cand = end + delta;
+          if (cand > start && cand <= words.length - remainingBeats && /[.,!?;:—–-]$/.test(words[cand - 1] ?? '')) {
+            end = cand;
+            break;
+          }
+        }
+        cursor = end;
+      }
+      chunks.push(words.slice(start, cursor).join(' '));
+    }
+  }
+
+  return beats.map((beat, idx) => ({
+    ...beat,
+    narration: chunks[idx]?.trim() || beat.narration,
+  }));
+}
+
 
 function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);

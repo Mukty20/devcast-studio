@@ -12,7 +12,13 @@ import {
 import type { CaptionStyle, ExportFps, ExportQuality, StudioProject } from '../types/studio';
 import { renderFrameToCanvas } from '../engine/canvasCompositor';
 import { audioEngine } from '../engine/audioEngine';
-import { measureAudioDuration } from '../services/ttsService';
+import {
+  buildBeatSpeechCurve,
+  extractSpeechEnvelope,
+  measureAudioDuration,
+  sampleSpeechCurve,
+  type AudioSpeechEnvelope,
+} from '../services/ttsService';
 import { convertBlobToUniversalMp4 } from '../services/videoExportService';
 
 interface LiveViewportProps {
@@ -135,6 +141,10 @@ export function LiveViewport({
   const lastTriggerRef = useRef<number | undefined>(autoExportTrigger);
   const lastExportProgressRef = useRef<number>(-1);
   const lastPreviewUiTickRef = useRef<number>(0);
+  const voiceEnvelopeRef = useRef<AudioSpeechEnvelope | null>(null);
+  const speechBoundaryRef = useRef<{ beatIndex: number; progress: number } | null>(null);
+  const isPlayingRef = useRef<boolean>(false);
+  const isExportingRef = useRef<boolean>(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -146,9 +156,18 @@ export function LiveViewport({
   const [exportNote, setExportNote] = useState<string | null>(null);
   const [imageReadyTick, setImageReadyTick] = useState(0);
   const [voiceDurationSec, setVoiceDurationSec] = useState<number | null>(null);
+  const [voiceEnvelopeTick, setVoiceEnvelopeTick] = useState(0);
   const [ffmpegAvailable, setFfmpegAvailable] = useState(false);
   const [phoneReadyMp4, setPhoneReadyMp4] = useState(true);
   const exportCancelledRef = useRef(false);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    isExportingRef.current = isExporting;
+  }, [isExporting]);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,17 +191,48 @@ export function LiveViewport({
 
   useEffect(() => {
     if (!voiceoverUrl) {
+      voiceEnvelopeRef.current = null;
       setVoiceDurationSec(null);
+      setVoiceEnvelopeTick((n) => n + 1);
       return;
     }
     let cancelled = false;
-    void measureAudioDuration(voiceoverUrl).then((dur) => {
-      if (!cancelled) setVoiceDurationSec(dur);
-    });
+    void (async () => {
+      const env = await extractSpeechEnvelope(voiceoverUrl);
+      if (cancelled) return;
+      if (env) {
+        voiceEnvelopeRef.current = env;
+        setVoiceDurationSec(env.duration);
+        setVoiceEnvelopeTick((n) => n + 1);
+        return;
+      }
+      voiceEnvelopeRef.current = null;
+      const dur = await measureAudioDuration(voiceoverUrl);
+      if (!cancelled) {
+        setVoiceDurationSec(dur);
+        setVoiceEnvelopeTick((n) => n + 1);
+      }
+    })();
     return () => {
       cancelled = true;
     };
   }, [voiceoverUrl]);
+
+  // Precompute normalized cumulative speech-activity curves per beat so captions pause on real silences.
+  const beatSpeechCurves = useMemo(() => {
+    const env = voiceEnvelopeRef.current;
+    if (!env || project.beats.length === 0) return [] as Array<Float32Array | null>;
+    const curves: Array<Float32Array | null> = [];
+    let offset = 0;
+    for (const beat of project.beats) {
+      const startSec = offset;
+      const endSec = offset + beat.duration;
+      curves.push(buildBeatSpeechCurve(env, startSec, endSec));
+      offset = endSec;
+    }
+    return curves;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.beats, voiceEnvelopeTick]);
 
   // Preload AI visual images cleanly into cache
   useEffect(() => {
@@ -235,6 +285,21 @@ export function LiveViewport({
       const prevBeat = index > 0 ? project.beats[index - 1] : null;
       const localElapsedSec = Math.max(0, t - startTime);
       const totalProgress = Math.max(0, Math.min(1, t / totalDuration));
+
+      // Drive captions from real acoustic speech-activity curve when voiceover is decoded,
+      // or from Browser Speech utterance boundary events during free browser-speech preview.
+      let captionProgressOverride: number | undefined;
+      if (voiceoverUrl && beatSpeechCurves[index]) {
+        captionProgressOverride = sampleSpeechCurve(beatSpeechCurves[index], progress);
+      } else if (
+        !voiceoverUrl &&
+        useBrowserSpeech &&
+        speechBoundaryRef.current &&
+        speechBoundaryRef.current.beatIndex === index
+      ) {
+        captionProgressOverride = speechBoundaryRef.current.progress;
+      }
+
       renderFrameToCanvas(
         ctx,
         canvas.width,
@@ -247,9 +312,10 @@ export function LiveViewport({
         prevBeat,
         localElapsedSec,
         watermark,
+        captionProgressOverride,
       );
     },
-    [getBeatAtTime, project.beats, project.captionStyle, totalDuration, watermark],
+    [beatSpeechCurves, getBeatAtTime, project.beats, project.captionStyle, totalDuration, useBrowserSpeech, voiceoverUrl, watermark],
   );
 
   const drawCurrentTime = useCallback(
@@ -261,8 +327,11 @@ export function LiveViewport({
     [drawToTarget],
   );
 
+  // Only redraw from React currentTime state when paused/scrubbing so async commits never pull playback backwards.
   useEffect(() => {
-    drawCurrentTime(currentTime);
+    if (!isPlayingRef.current && !isExportingRef.current) {
+      drawCurrentTime(currentTime);
+    }
   }, [currentTime, drawCurrentTime, imageReadyTick]);
 
   // Keep the static live preview synced to whichever scene the user clicks or edits.
@@ -356,22 +425,87 @@ export function LiveViewport({
       ? Math.max(totalDuration, resolvedVoiceDur ?? 0)
       : totalDuration;
     const TAIL_HOLD_SEC = 0.85;
-    const VOICE_EXTRA_CAP_SEC = 2.5;
-    const PREROLL_MS = 220;
+    const VOICE_EXTRA_CAP_SEC = 3.0;
+    const ENCODER_WARMUP_MS = 90;
 
-    const prepareAndPlayAudio = () => {
+    const waitForMediaReadyAndSeek = async (
+      el: HTMLAudioElement,
+      src: string,
+      targetTime: number,
+      loop = false,
+      timeoutMs = 2500,
+    ) => {
+      if (el.getAttribute('data-src') !== src) {
+        el.src = src;
+        el.setAttribute('data-src', src);
+        el.preload = 'auto';
+        el.load();
+      }
+      el.loop = loop;
+
+      if (el.readyState < 2) {
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            el.removeEventListener('canplay', finish);
+            el.removeEventListener('loadeddata', finish);
+            el.removeEventListener('error', finish);
+            window.clearTimeout(timer);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, timeoutMs);
+          el.addEventListener('canplay', finish, { once: true });
+          el.addEventListener('loadeddata', finish, { once: true });
+          el.addEventListener('error', finish, { once: true });
+        });
+      }
+
+      const maxDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
+      const safeTarget = maxDur !== null ? Math.max(0, Math.min(maxDur - 0.01, targetTime)) : Math.max(0, targetTime);
+
+      if (el.readyState >= 1 && Math.abs(el.currentTime - safeTarget) > 0.03) {
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            el.removeEventListener('seeked', finish);
+            window.clearTimeout(timer);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 800);
+          el.addEventListener('seeked', finish, { once: true });
+          try {
+            el.currentTime = safeTarget;
+          } catch {
+            finish();
+          }
+        });
+      }
+    };
+
+    const prepareAndPlayAudio = async () => {
+      const tasks: Promise<void>[] = [];
+
       if (project.selectedTrack && bgMusicRef.current) {
         const bgEl = bgMusicRef.current;
-        if (bgEl.getAttribute('data-src') !== project.selectedTrack.previewUrl) {
-          bgEl.src = project.selectedTrack.previewUrl;
-          bgEl.setAttribute('data-src', project.selectedTrack.previewUrl);
-        }
-        bgEl.loop = true;
-        try {
-          bgEl.currentTime = startAtTime % 28;
-        } catch {
-          // Ignore if metadata isn't ready yet
-        }
+        const bgTarget = startAtTime % 28;
+        tasks.push(waitForMediaReadyAndSeek(bgEl, project.selectedTrack.previewUrl, bgTarget, true, 2000));
+      }
+
+      if (voiceoverUrl && voAudioRef.current) {
+        const voEl = voAudioRef.current;
+        tasks.push(waitForMediaReadyAndSeek(voEl, voiceoverUrl, Math.max(0, startAtTime), false, 3000));
+      }
+
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
+      }
+
+      if (project.selectedTrack && bgMusicRef.current) {
+        const bgEl = bgMusicRef.current;
         audioEngine.connectMediaElement(bgEl, bgGain);
         bgEl.play().catch(() => {
           audioEngine.startSynthLoop(project.musicVibe, bgGain);
@@ -382,33 +516,18 @@ export function LiveViewport({
 
       if (voiceoverUrl && voAudioRef.current) {
         const voEl = voAudioRef.current;
-        if (voEl.getAttribute('data-src') !== voiceoverUrl) {
-          voEl.src = voiceoverUrl;
-          voEl.setAttribute('data-src', voiceoverUrl);
-        }
-        const targetTime = Math.max(0, startAtTime);
-        try {
-          if (voEl.readyState >= 1) {
-            voEl.currentTime = targetTime;
-          } else {
-            voEl.onloadedmetadata = () => {
-              try {
-                voEl.currentTime = targetTime;
-              } catch {
-                // Ignore seek errors
-              }
-            };
-          }
-        } catch {
-          // Ignore seek errors
-        }
         audioEngine.connectMediaElement(voEl, 1.0);
-        voEl.play().catch(() => undefined);
+        try {
+          await voEl.play();
+        } catch {
+          // Ignore autoplay rejection; timeline will gracefully fall back to wall-clock.
+        }
       }
     };
 
     lastSfxBeatIndexRef.current = -1;
     lastSpokenBeatIndexRef.current = -1;
+    speechBoundaryRef.current = null;
     lastExportProgressRef.current = -1;
 
     let mediaRecorder: MediaRecorder | null = null;
@@ -585,8 +704,8 @@ export function LiveViewport({
         mediaRecorder.start(1000);
         requestCanvasFrame();
 
-        // Give MediaRecorder encoder ~220ms to emit headers & first keyframe before starting audio/timeline.
-        await new Promise((resolve) => window.setTimeout(resolve, PREROLL_MS));
+        // Short header warmup only — the timeline stays pinned at 0 until audio actually starts advancing.
+        await new Promise((resolve) => window.setTimeout(resolve, ENCODER_WARMUP_MS));
         if (exportCancelledRef.current) {
           if (mediaRecorder.state !== 'inactive') {
             mediaRecorder.stop();
@@ -611,13 +730,26 @@ export function LiveViewport({
       }
     }
 
-    // Start audio right as timeline clock begins so audio and video remain tightly synced from frame 0.
-    prepareAndPlayAudio();
+    // Await audio readiness & seek before starting the timeline clock so sample 0 matches frame 0.
+    await prepareAndPlayAudio();
+    if (exportMode && exportCancelledRef.current) {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+      stopAllAudio();
+      cleanupExportCanvas();
+      return;
+    }
 
     if (!exportMode) {
+      isPlayingRef.current = true;
       setIsPlaying(true);
     }
-    const startPerf = performance.now() - startAtTime * 1000;
+    const playbackStartPerf = performance.now();
+    let startPerf = playbackStartPerf - startAtTime * 1000;
+    let voiceClockActivated = false;
+    let lastClockTime = startAtTime;
+    let voiceEndedHandoff: { wallPerf: number; time: number } | null = null;
     let finishing = false;
     let tailHoldStartPerf: number | null = null;
 
@@ -650,11 +782,47 @@ export function LiveViewport({
 
     const advanceFrame = (now: number) => {
       if (finishing) return;
-      const elapsed = (now - startPerf) / 1000;
+
+      // Authoritative clock: slave video & captions directly to voiceover currentTime whenever playing.
+      let elapsed: number;
+      const voEl = voAudioRef.current;
+      const wallElapsed = (now - startPerf) / 1000;
+
+      if (hasVoiceTrack && voEl && voEl.readyState >= 2) {
+        if (!voEl.ended && !voEl.paused) {
+          const voTime = voEl.currentTime;
+          if (voTime > startAtTime + 0.008 || now - playbackStartPerf > 1200) {
+            voiceClockActivated = true;
+            elapsed = Math.max(lastClockTime, voTime);
+            // Keep startPerf synchronized so any fallback after pause/end is seamless.
+            startPerf = now - elapsed * 1000;
+          } else {
+            // Audio is still priming its first sample — hold canvas cleanly at startAtTime so video never leads.
+            elapsed = startAtTime;
+            startPerf = now - startAtTime * 1000;
+          }
+        } else if (voEl.ended) {
+          if (!voiceEndedHandoff) {
+            const voiceEndTime = Math.max(
+              lastClockTime,
+              Number.isFinite(voEl.duration) && voEl.duration > 0 ? voEl.duration : lastClockTime,
+            );
+            voiceEndedHandoff = { wallPerf: now, time: voiceEndTime };
+          }
+          elapsed = voiceEndedHandoff.time + (now - voiceEndedHandoff.wallPerf) / 1000;
+        } else if (voiceClockActivated) {
+          elapsed = wallElapsed;
+        } else {
+          elapsed = startAtTime;
+        }
+      } else {
+        elapsed = wallElapsed;
+      }
+
+      lastClockTime = elapsed;
       const clampedTimelineTime = Math.min(elapsed, totalDuration);
 
       if (exportMode && exportCanvas) {
-        const voEl = voAudioRef.current;
         const voiceStillPlaying =
           hasVoiceTrack &&
           voEl !== null &&
@@ -685,14 +853,21 @@ export function LiveViewport({
           setExportProgress(nextPct);
         }
       } else {
-        if (elapsed >= totalDuration) {
+        const voiceStillSpeaking =
+          hasVoiceTrack &&
+          voEl !== null &&
+          !voEl.paused &&
+          !voEl.ended &&
+          voEl.readyState >= 2 &&
+          elapsed < totalDuration + VOICE_EXTRA_CAP_SEC;
+        if (elapsed >= totalDuration && !voiceStillSpeaking) {
           handleFinish();
           return;
         }
-        drawCurrentTime(elapsed);
+        drawCurrentTime(clampedTimelineTime);
         if (now - lastPreviewUiTickRef.current >= 65) {
           lastPreviewUiTickRef.current = now;
-          setCurrentTime(elapsed);
+          setCurrentTime(clampedTimelineTime);
         }
       }
 
@@ -704,7 +879,12 @@ export function LiveViewport({
 
       if (!voiceoverUrl && useBrowserSpeech && !exportMode && index !== lastSpokenBeatIndexRef.current) {
         lastSpokenBeatIndexRef.current = index;
-        audioEngine.speakText(beat.narration, project.recommendation.voiceRate);
+        speechBoundaryRef.current = { beatIndex: index, progress: 0 };
+        audioEngine.speakText(beat.narration, project.recommendation.voiceRate, (ratio) => {
+          if (lastSpokenBeatIndexRef.current === index) {
+            speechBoundaryRef.current = { beatIndex: index, progress: ratio };
+          }
+        });
       }
     };
 
@@ -980,7 +1160,7 @@ export function LiveViewport({
                   : 'border-[#232c3b] bg-[#0a0e14] text-[#94a3b8] hover:text-[#e2e8f0]'
               }`}
             >
-              S{idx + 1} · {beat.duration}s
+              S{idx + 1} · {Number(beat.duration.toFixed(1))}s
             </button>
           );
         })}

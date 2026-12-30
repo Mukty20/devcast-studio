@@ -70,12 +70,14 @@ import {
   generateSceneImage,
   isLegacyBrokenImageUrl,
   stripSubtitleTimestamps,
+  type DirectorStyleMode,
   type OutroStyle,
+  type StoryBrief,
   type TargetDurationSec,
 } from './services/aiService';
 import {
+  alignBeatsToAudio,
   generateGeminiVoiceover,
-  measureAudioDuration,
   recommendAudioDirection,
   syncBeatsToAudioDuration,
 } from './services/ttsService';
@@ -339,6 +341,9 @@ export default function App() {
   const [outroStyle, setOutroStyle] = useState<OutroStyle>('follow-question');
   const [customOutro, setCustomOutro] = useState('');
   const [appendOutroToScript, setAppendOutroToScript] = useState(true);
+  const [directorStyleMode, setDirectorStyleMode] = useState<DirectorStyleMode>('auto');
+  const [storyBrief, setStoryBrief] = useState<StoryBrief | null>(null);
+  const [activeLens, setActiveLens] = useState<string | null>(null);
 
   const [generatingScript, setGeneratingScript] = useState(false);
   const [generationStatus, setGenerationStatus] = useState<string | null>(null);
@@ -766,10 +771,13 @@ export default function App() {
           targetDurationSec,
           outroStyle,
           customOutro,
+          styleMode: directorStyleMode,
         },
       );
 
       const nextBeats = generated.beats && generated.beats.length > 0 ? generated.beats : project.beats;
+      if (generated.storyBrief) setStoryBrief(generated.storyBrief);
+      if (generated.activeLens) setActiveLens(generated.activeLens);
       const scriptText = nextBeats.map((b) => b.narration).join(' ');
       const audioRec =
         generated.recommendation ?? (await recommendAudioDirection(scriptText, project.angle, '', groqKey));
@@ -829,11 +837,17 @@ export default function App() {
           handleVoiceoverChange(voiceResult.url, voiceResult.blob);
           setUseBrowserSpeech(false);
           voiceReady = true;
-          const dur = await measureAudioDuration(voiceResult.blob);
-          if (dur) {
+          const aligned = await alignBeatsToAudio(nextBeats, voiceResult.blob);
+          if (aligned.duration) {
+            const durById = new Map(aligned.beats.map((b) => [b.id, b.duration]));
             setProject((prev) => ({
               ...prev,
-              beats: syncBeatsToAudioDuration(prev.beats, dur),
+              beats: aligned.beats.length === prev.beats.length
+                ? prev.beats.map((b, idx) => ({
+                    ...b,
+                    duration: durById.get(b.id) ?? aligned.beats[idx]?.duration ?? b.duration,
+                  }))
+                : syncBeatsToAudioDuration(prev.beats, aligned.duration!),
             }));
           }
         }
@@ -883,9 +897,12 @@ export default function App() {
         appendOutro: appendOutroToScript,
         outroStyle,
         customOutro,
+        styleMode: directorStyleMode,
       });
 
       const nextBeats = generated.beats && generated.beats.length > 0 ? generated.beats : project.beats;
+      if (generated.storyBrief) setStoryBrief(generated.storyBrief);
+      if (generated.activeLens) setActiveLens(generated.activeLens);
       const scriptNarration = nextBeats.map((b) => b.narration).join(' ');
       const audioRec =
         generated.recommendation ??
@@ -950,11 +967,17 @@ export default function App() {
           handleVoiceoverChange(voiceResult.url, voiceResult.blob);
           setUseBrowserSpeech(false);
           voiceReady = true;
-          const dur = await measureAudioDuration(voiceResult.blob);
-          if (dur) {
+          const aligned = await alignBeatsToAudio(nextBeats, voiceResult.blob);
+          if (aligned.duration) {
+            const durById = new Map(aligned.beats.map((b) => [b.id, b.duration]));
             setProject((prev) => ({
               ...prev,
-              beats: syncBeatsToAudioDuration(prev.beats, dur),
+              beats: aligned.beats.length === prev.beats.length
+                ? prev.beats.map((b, idx) => ({
+                    ...b,
+                    duration: durById.get(b.id) ?? aligned.beats[idx]?.duration ?? b.duration,
+                  }))
+                : syncBeatsToAudioDuration(prev.beats, aligned.duration!),
             }));
           }
         }
@@ -1859,6 +1882,42 @@ export default function App() {
                       )}
 
                       <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#1e2633] pt-2.5">
+                        <span className="text-[11px] font-medium text-[#cbd5e1]">
+                          Storytelling Lens
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {([
+                            { id: 'auto', label: 'Auto-Rotate' },
+                            { id: 'editorial', label: 'Narrative' },
+                            { id: 'kinetic-dev', label: 'Analytical' },
+                            { id: 'hybrid', label: 'Balanced' },
+                          ] as const).map((mode) => (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              onClick={() => setDirectorStyleMode(mode.id)}
+                              className={`min-h-[30px] rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                                directorStyleMode === mode.id
+                                  ? 'border-[#3b82f6] bg-[#3b82f6]/15 text-white'
+                                  : 'border-[#232c3b] bg-[#11161f] text-[#94a3b8] hover:text-[#e2e8f0] hover:border-[#313d50]'
+                              }`}
+                            >
+                              {mode.label}
+                            </button>
+                          ))}
+                        </div>
+                        <span className="w-full text-[11px] text-[#64748b]">
+                          {directorStyleMode === 'auto'
+                            ? 'Rotates across 6 narrative structures (Myth vs Reality, Reverse Reveal, Hidden Mechanism, Turning Point, Proof Breakdown, Sharp Thesis) so every generation tells a fresh story.'
+                            : directorStyleMode === 'editorial'
+                              ? 'Focuses on human tension, reverse reveals, and investigative proof breakdowns.'
+                              : directorStyleMode === 'kinetic-dev'
+                                ? 'Focuses on how systems work, sharp thesis arguments, and clear structural contrasts.'
+                                : 'Balances emotional storytelling with crisp analytical contrast.'}
+                        </span>
+                      </div>
+
+                      <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#1e2633] pt-2.5">
                         <label className="flex items-center gap-2 text-xs text-[#cbd5e1] cursor-pointer select-none">
                           <input
                             type="checkbox"
@@ -2051,6 +2110,29 @@ export default function App() {
                   </button>
                 </div>
               </section>
+
+              {/* Story Read — confirms the engine understood the user's actual idea */}
+              {storyBrief && (
+                <section className="rounded-xl border border-[#232c3b] bg-[#11161f] p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#e2e8f0]">Story Read</span>
+                    {activeLens && (
+                      <span className="text-[#93c5fd] font-medium">Lens: {activeLens}</span>
+                    )}
+                  </div>
+                  {storyBrief.thesis && (
+                    <p className="text-sm text-[#f1f5f9] leading-snug">{storyBrief.thesis}</p>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-[#94a3b8]">
+                    {storyBrief.tension && (
+                      <p><span className="text-[#cbd5e1] font-medium">Tension:</span> {storyBrief.tension}</p>
+                    )}
+                    {storyBrief.takeaway && (
+                      <p><span className="text-[#cbd5e1] font-medium">Takeaway:</span> {storyBrief.takeaway}</p>
+                    )}
+                  </div>
+                </section>
+              )}
 
               {/* Scored Opening Hook Switcher */}
               <section className="space-y-3">
@@ -2699,6 +2781,45 @@ export default function App() {
                                 onClick={() =>
                                   handleUpdateBeat(beat.id, {
                                     motionPreset: preset.id,
+                                    ...(preset.id === 'code-wall'
+                                      ? {
+                                          motionHeadline:
+                                            beat.motionHeadline ||
+                                            beat.narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 4).join(' ') ||
+                                            'Focus line',
+                                          motionMetric: beat.motionMetric || 'KEY LINE',
+                                        }
+                                      : {}),
+                                    ...(preset.id === 'type-flip'
+                                      ? {
+                                          motionMetric: beat.motionMetric || 'THE SHIFT',
+                                          motionPoints:
+                                            beat.motionPoints && beat.motionPoints.length > 0
+                                              ? beat.motionPoints
+                                              : undefined,
+                                        }
+                                      : {}),
+                                    ...(preset.id === 'split-compare'
+                                      ? {
+                                          motionHeadline: beat.motionHeadline || 'Before vs After',
+                                          uiTitle: beat.uiTitle || 'BEFORE',
+                                          uiActionLabel: beat.uiActionLabel || 'What most people assume',
+                                          uiDoneLabel: beat.uiDoneLabel || '',
+                                          paperTitle: beat.paperTitle || 'AFTER',
+                                          paperTotal: beat.paperTotal || 'What actually happens',
+                                          paperSubtitle: beat.paperSubtitle || '',
+                                        }
+                                      : {}),
+                                    ...(preset.id === 'orbit-outro'
+                                      ? {
+                                          motionHeadline: beat.motionHeadline || 'What is your take?',
+                                          motionMetric: beat.motionMetric || 'YOUR TURN',
+                                          motionPoints:
+                                            beat.motionPoints && beat.motionPoints.length > 0
+                                              ? beat.motionPoints
+                                              : ['Drop your view below', 'Follow for more stories'],
+                                        }
+                                      : {}),
                                     ...(preset.id === 'receipt-card'
                                       ? {
                                           lookVariant: 'editorial',
@@ -2920,15 +3041,90 @@ export default function App() {
                           </div>
                         )}
 
+                        {(beat.motionPreset ?? 'kinetic-title') === 'split-compare' && (
+                          <div className="space-y-2.5 pt-1 border-t border-[#232c3b]/70">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Top Card Label</span>
+                                <input
+                                  type="text"
+                                  value={beat.uiTitle ?? ''}
+                                  onChange={(e) => handleUpdateBeat(beat.id, { uiTitle: e.target.value })}
+                                  placeholder="BEFORE / MYTH"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs font-mono text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Top Statement</span>
+                                <input
+                                  type="text"
+                                  value={beat.uiActionLabel ?? ''}
+                                  onChange={(e) => handleUpdateBeat(beat.id, { uiActionLabel: e.target.value })}
+                                  placeholder="Old assumption"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Top Note</span>
+                                <input
+                                  type="text"
+                                  value={beat.uiDoneLabel ?? ''}
+                                  onChange={(e) => handleUpdateBeat(beat.id, { uiDoneLabel: e.target.value })}
+                                  placeholder="Why it fails"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Bottom Card Label</span>
+                                <input
+                                  type="text"
+                                  value={beat.paperTitle ?? ''}
+                                  onChange={(e) => handleUpdateBeat(beat.id, { paperTitle: e.target.value })}
+                                  placeholder="AFTER / REALITY"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs font-mono text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Bottom Statement</span>
+                                <input
+                                  type="text"
+                                  value={beat.paperTotal ?? ''}
+                                  onChange={(e) => handleUpdateBeat(beat.id, { paperTotal: e.target.value })}
+                                  placeholder="What actually works"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Bottom Note</span>
+                                <input
+                                  type="text"
+                                  value={beat.paperSubtitle ?? ''}
+                                  onChange={(e) => handleUpdateBeat(beat.id, { paperSubtitle: e.target.value })}
+                                  placeholder="The real payoff"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+
                         {((beat.motionPreset ?? 'kinetic-title') === 'step-flow' ||
                           (beat.motionPreset ?? 'kinetic-title') === 'node-network' ||
                           (beat.motionPreset ?? 'kinetic-title') === 'kinetic-title' ||
-                          (beat.motionPreset ?? 'kinetic-title') === 'receipt-card') && (
+                          (beat.motionPreset ?? 'kinetic-title') === 'receipt-card' ||
+                          (beat.motionPreset ?? 'kinetic-title') === 'type-flip' ||
+                          (beat.motionPreset ?? 'kinetic-title') === 'orbit-outro') && (
                           <label className="block space-y-1">
                             <span className="block text-[11px] text-[#94a3b8]">
                               {(beat.motionPreset ?? 'kinetic-title') === 'receipt-card'
                                 ? 'Line Items (use "Label | Value", up to 4)'
-                                : 'Animated Points (one per line, up to 4)'}
+                                : (beat.motionPreset ?? 'kinetic-title') === 'type-flip'
+                                  ? 'Polarity Flip Phrases (one per line, flips light/dark)'
+                                  : (beat.motionPreset ?? 'kinetic-title') === 'orbit-outro'
+                                    ? 'Cycling Ending Words (one per line, up to 4)'
+                                    : 'Animated Points (one per line, up to 4)'}
                             </span>
                             <textarea
                               rows={3}
@@ -2943,7 +3139,11 @@ export default function App() {
                               placeholder={
                                 (beat.motionPreset ?? 'kinetic-title') === 'receipt-card'
                                   ? 'Old process | 3 hrs\nNew system | 40 min\nRevisions | Zero'
-                                  : 'Capture attention\nShow the mechanism\nFinish with a payoff'
+                                  : (beat.motionPreset ?? 'kinetic-title') === 'type-flip'
+                                    ? 'Build fast.\nFlip context.\nShip bold.'
+                                    : (beat.motionPreset ?? 'kinetic-title') === 'orbit-outro'
+                                      ? 'every idea.\nevery build.\nevery story.'
+                                      : 'Capture attention\nShow the mechanism\nFinish with a payoff'
                               }
                               className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] p-2.5 text-sm sm:text-xs text-[#e2e8f0] focus:border-[#3b82f6] focus:outline-none"
                             />
@@ -3527,12 +3727,29 @@ export default function App() {
             onUpdateMix={(patch) =>
               setProject((prev) => ({ ...prev, ...patch }))
             }
-            onSyncScenesToDuration={(audioSec) =>
-              setProject((prev) => ({
-                ...prev,
-                beats: syncBeatsToAudioDuration(prev.beats, audioSec),
-              }))
-            }
+            onSyncScenesToDuration={(audioSec) => {
+              if (voiceoverUrl) {
+                void alignBeatsToAudio(project.beats, voiceoverUrl, audioSec).then((aligned) => {
+                  const dur = aligned.duration ?? audioSec;
+                  const durById = new Map(aligned.beats.map((b) => [b.id, b.duration]));
+                  setProject((prev) => ({
+                    ...prev,
+                    beats:
+                      aligned.beats.length === prev.beats.length
+                        ? prev.beats.map((b, idx) => ({
+                            ...b,
+                            duration: durById.get(b.id) ?? aligned.beats[idx]?.duration ?? b.duration,
+                          }))
+                        : syncBeatsToAudioDuration(prev.beats, dur),
+                  }));
+                });
+              } else {
+                setProject((prev) => ({
+                  ...prev,
+                  beats: syncBeatsToAudioDuration(prev.beats, audioSec),
+                }));
+              }
+            }}
             onVideoExported={(videoUrl, thumbUrl, ext, quality, videoBlob) => {
               setExportedVideoUrl(videoUrl);
               setExportedVideoBlob(videoBlob);

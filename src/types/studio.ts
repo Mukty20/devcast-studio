@@ -8,7 +8,11 @@ export type MotionPreset =
   | 'audio-pulse'
   | 'receipt-card'
   | 'ui-popup'
-  | 'chapter-card';
+  | 'chapter-card'
+  | 'code-wall'
+  | 'type-flip'
+  | 'split-compare'
+  | 'orbit-outro';
 
 export type MotionAccent = 'indigo' | 'emerald' | 'amber' | 'rose' | 'cyan';
 

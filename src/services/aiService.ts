@@ -17,16 +17,169 @@ import type {
   VisualType,
 } from '../types/studio';
 
+export interface StoryBrief {
+  thesis: string;
+  tension: string;
+  takeaway: string;
+  visualMetaphor?: string;
+}
+
 export const MOTION_PRESET_OPTIONS: Array<{ id: MotionPreset; label: string; desc: string }> = [
-  { id: 'receipt-card', label: 'Receipt Card', desc: 'Cream paper sheet & drawn red circle' },
-  { id: 'ui-popup', label: 'UI Popup Click', desc: 'Cursor glides, clicks & confirms action' },
-  { id: 'chapter-card', label: 'Chapter & Bracket', desc: 'Bold chapter # or [1 2 3 4 5] lock' },
-  { id: 'kinetic-title', label: 'Kinetic Title', desc: 'Punchy animated headline & badge' },
-  { id: 'stat-counter', label: 'Stat Counter', desc: 'Counting metric, ring arc & bars' },
-  { id: 'step-flow', label: 'Step Flow', desc: 'Animated numbered timeline cards' },
-  { id: 'node-network', label: 'Node Network', desc: 'Pulsing connected system map' },
-  { id: 'audio-pulse', label: 'Audio Pulse', desc: 'Live reactive bars & pulse rings' },
+  { id: 'code-wall', label: 'Focus Stream', desc: 'Drifting topic words locking onto one line' },
+  { id: 'type-flip', label: 'Contrast Statement', desc: 'Dark/light polarity flip for plot twists' },
+  { id: 'split-compare', label: 'Before vs After', desc: 'Stacked comparison cards with shift cue' },
+  { id: 'orbit-outro', label: 'Horizon Close', desc: 'Expanding light rings & closing takeaway' },
+  { id: 'receipt-card', label: 'Proof Sheet', desc: 'Structured breakdown card with circled total' },
+  { id: 'ui-popup', label: 'Action Card', desc: 'Interactive card click & confirmation pulse' },
+  { id: 'chapter-card', label: 'Chapter & Loop', desc: 'Bold chapter marker or focus bracket' },
+  { id: 'kinetic-title', label: 'Kinetic Title', desc: 'Expressive animated headline & eyebrow' },
+  { id: 'stat-counter', label: 'Stat Counter', desc: 'Counting number, arc & momentum bar' },
+  { id: 'step-flow', label: 'Step Flow', desc: 'Sequential numbered story progression' },
+  { id: 'node-network', label: 'System Map', desc: 'Connected cause-and-effect diagram' },
+  { id: 'audio-pulse', label: 'Rhythm Pulse', desc: 'Reactive audio-driven emphasis bars' },
 ];
+
+export interface DirectorRecipe {
+  id: string;
+  label: string;
+  styleFamily: 'editorial' | 'kinetic-dev' | 'hybrid';
+  promptBlueprint: string;
+  motionSequence: MotionPreset[];
+  outroPreset: MotionPreset;
+  accentPalette: MotionAccent[];
+}
+
+export const DIRECTOR_RECIPES: DirectorRecipe[] = [
+  {
+    id: 'myth-vs-reality',
+    label: 'Myth vs Reality',
+    styleFamily: 'hybrid',
+    promptBlueprint:
+      'Storytelling Lens: Myth vs Reality. Open by stating the common belief everyone gets wrong, isolate the turning point where that belief breaks down, contrast the old myth directly against what actually happens using "split-compare", prove why with concrete details specific to this idea, and close with the one mindset shift the viewer leaves with.',
+    motionSequence: ['type-flip', 'split-compare', 'receipt-card', 'chapter-card', 'orbit-outro'],
+    outroPreset: 'orbit-outro',
+    accentPalette: ['indigo', 'rose'],
+  },
+  {
+    id: 'reverse-reveal',
+    label: 'Reverse Reveal',
+    styleFamily: 'editorial',
+    promptBlueprint:
+      'Storytelling Lens: Reverse Reveal (In Medias Res). Drop the viewer straight into the dramatic end result or surprising outcome FIRST, immediately plant a sharp question ("how did this happen?"), rewind through the 2–3 real decisions that caused it, spotlight the single pivotal moment, and resolve the opening question with emotional clarity.',
+    motionSequence: ['chapter-card', 'code-wall', 'step-flow', 'stat-counter', 'kinetic-title'],
+    outroPreset: 'kinetic-title',
+    accentPalette: ['rose', 'amber'],
+  },
+  {
+    id: 'hidden-mechanism',
+    label: 'Hidden Mechanism',
+    styleFamily: 'kinetic-dev',
+    promptBlueprint:
+      'Storytelling Lens: Hidden Mechanism. Reveal the invisible rule, system, or chain reaction operating behind the scenes of the user’s idea. Use visual metaphors and connected steps ("node-network", "code-wall" focus stream, "type-flip" perspective shifts) ONLY where they make the actual concept click instantaneously.',
+    motionSequence: ['code-wall', 'node-network', 'type-flip', 'ui-popup', 'orbit-outro'],
+    outroPreset: 'orbit-outro',
+    accentPalette: ['indigo', 'cyan'],
+  },
+  {
+    id: 'turning-point',
+    label: 'Turning Point',
+    styleFamily: 'hybrid',
+    promptBlueprint:
+      'Storytelling Lens: Turning Point Arc. Frame the idea around tension → mistake or obstacle → pivotal realization → transformation. Keep visuals human, cinematic, and earned—use AI imagery for atmosphere and emotion, and crisp motion graphics only when punctuating a decision, contrast, or takeaway.',
+    motionSequence: ['chapter-card', 'type-flip', 'split-compare', 'audio-pulse', 'orbit-outro'],
+    outroPreset: 'orbit-outro',
+    accentPalette: ['cyan', 'rose'],
+  },
+  {
+    id: 'proof-breakdown',
+    label: 'Proof Breakdown',
+    styleFamily: 'editorial',
+    promptBlueprint:
+      'Storytelling Lens: Proof Breakdown. Treat the user’s idea like an investigative mini-documentary: open with the stakes, lay out the concrete evidence or tradeoff breakdown ("receipt-card" only if real facts/costs/steps apply), highlight the overlooked detail ("code-wall" focus line), and end with an honest, nuanced verdict.',
+    motionSequence: ['chapter-card', 'receipt-card', 'code-wall', 'split-compare', 'kinetic-title'],
+    outroPreset: 'kinetic-title',
+    accentPalette: ['amber', 'indigo'],
+  },
+  {
+    id: 'sharp-thesis',
+    label: 'Sharp Thesis',
+    styleFamily: 'kinetic-dev',
+    promptBlueprint:
+      'Storytelling Lens: Sharp Thesis. Lead with an unforgettable, opinionated insight rooted strictly in the user’s idea. Build momentum with short escalating sentences, crisp visual polarity shifts ("type-flip"), a real-world concrete example, and a clean resonant closing question.',
+    motionSequence: ['type-flip', 'stat-counter', 'split-compare', 'step-flow', 'orbit-outro'],
+    outroPreset: 'orbit-outro',
+    accentPalette: ['indigo', 'emerald'],
+  },
+];
+
+const DIRECTOR_HISTORY_KEY = 'devcast_director_history_v1';
+
+export type DirectorStyleMode = 'auto' | 'kinetic-dev' | 'editorial' | 'hybrid';
+
+export function readDirectorHistory(): string[] {
+  try {
+    const raw = window.localStorage.getItem(DIRECTOR_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 4) : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordDirectorHistory(recipeId: string): void {
+  try {
+    const prev = readDirectorHistory().filter((id) => id !== recipeId);
+    window.localStorage.setItem(DIRECTOR_HISTORY_KEY, JSON.stringify([recipeId, ...prev].slice(0, 4)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function pickDynamicDirectorRecipe(
+  topicText: string,
+  styleMode: DirectorStyleMode = 'auto',
+  preferredRecipeId?: string,
+): { recipe: DirectorRecipe; seed: number; recentRecipes: string[] } {
+  const recent = typeof window !== 'undefined' ? readDirectorHistory() : [];
+
+  if (preferredRecipeId) {
+    const explicit = DIRECTOR_RECIPES.find((r) => r.id === preferredRecipeId);
+    if (explicit) {
+      recordDirectorHistory(explicit.id);
+      return { recipe: explicit, seed: Math.floor(Math.random() * 999999) + 1, recentRecipes: recent };
+    }
+  }
+
+  let pool = DIRECTOR_RECIPES;
+  if (styleMode !== 'auto') {
+    pool = DIRECTOR_RECIPES.filter((r) => r.styleFamily === styleMode);
+  }
+  const notLast = pool.filter((r) => r.id !== recent[0]);
+  const fresh = pool.filter((r) => !recent.slice(0, 2).includes(r.id));
+  const candidates = fresh.length > 0 ? fresh : notLast.length > 0 ? notLast : pool;
+
+  // Bias gently on very first run for topic fit, then always rotate freshly
+  let chosen = candidates[Math.floor(Math.random() * candidates.length)];
+  if (recent.length === 0 && styleMode === 'auto') {
+    const look = classifyTopicLook(topicText);
+    const matched = candidates.filter((r) =>
+      look === 'kinetic-dev' ? r.styleFamily === 'kinetic-dev' || r.styleFamily === 'hybrid' : r.styleFamily === 'editorial' || r.styleFamily === 'hybrid',
+    );
+    if (matched.length > 0) {
+      chosen = matched[Math.floor(Math.random() * matched.length)];
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    recordDirectorHistory(chosen.id);
+  }
+  return {
+    recipe: chosen,
+    seed: Math.floor(Math.random() * 999999) + 1,
+    recentRecipes: recent,
+  };
+}
 
 export function classifyTopicLook(text: string): 'editorial' | 'kinetic-dev' {
   const lower = text.toLowerCase();
@@ -200,6 +353,7 @@ function ensureClosingOutroBeat(
   outroStyle: OutroStyle = 'follow-question',
   customOutro?: string,
   appendOutro = true,
+  outroPreset: MotionPreset = 'orbit-outro',
 ): Beat[] {
   if (beats.length === 0) return beats;
   const fixedBeats = beats.map((b) => ({
@@ -219,9 +373,11 @@ function ensureClosingOutroBeat(
       duration: outroDuration,
       narration: outroText,
       visualType: 'motion',
-      motionPreset: 'kinetic-title',
-      motionHeadline: 'Follow for more',
-      motionMetric: 'YOUR TAKE?',
+      motionPreset: outroPreset,
+      lookVariant: outroPreset === 'orbit-outro' ? 'kinetic-dev' : 'editorial',
+      motionHeadline: outroPreset === 'orbit-outro' ? 'Follow for more.' : 'Follow for more',
+      motionMetric: outroPreset === 'orbit-outro' ? 'Built for' : 'YOUR TAKE?',
+      motionPoints: outroPreset === 'orbit-outro' ? ['every idea.', 'every build.', 'every story.'] : undefined,
       motionAccent: 'indigo',
       visualReason: 'Signature animated outro closes the story cleanly and invites viewer comments.',
       imageStyle: 'minimal',
@@ -253,6 +409,18 @@ export function autoPairTransitionsAndSfx(
 
     if (idx === 0 || beat.isColdOpen) {
       transition = preset === 'tech' ? 'flash' : 'zoom';
+      sfx = 'subdrop';
+    } else if (beat.visualType === 'motion' && beat.motionPreset === 'code-wall') {
+      transition = 'glitch';
+      sfx = 'keystroke';
+    } else if (beat.visualType === 'motion' && beat.motionPreset === 'type-flip') {
+      transition = 'flash';
+      sfx = 'subdrop';
+    } else if (beat.visualType === 'motion' && beat.motionPreset === 'split-compare') {
+      transition = 'slide-left';
+      sfx = 'whoosh';
+    } else if (beat.visualType === 'motion' && beat.motionPreset === 'orbit-outro') {
+      transition = 'crossfade';
       sfx = 'subdrop';
     } else if (beat.visualType === 'motion' && beat.motionPreset === 'ui-popup') {
       transition = 'zoom';
@@ -549,7 +717,18 @@ interface RawAiBeat {
   focusTotal?: number;
 }
 
+export type GeneratedProjectResult = Partial<StudioProject> & {
+  storyBrief?: StoryBrief;
+  activeLens?: string;
+};
+
 interface RawAiPayload {
+  storyBrief?: {
+    thesis?: string;
+    tension?: string;
+    takeaway?: string;
+    visualMetaphor?: string;
+  };
   hooks?: Array<{
     tag?: string;
     formula?: string;
@@ -597,6 +776,10 @@ const VALID_MOTION_PRESETS = new Set<MotionPreset>([
   'receipt-card',
   'ui-popup',
   'chapter-card',
+  'code-wall',
+  'type-flip',
+  'split-compare',
+  'orbit-outro',
 ]);
 
 const VALID_MOTION_ACCENTS = new Set<MotionAccent>(['indigo', 'emerald', 'amber', 'rose', 'cyan']);
@@ -730,7 +913,7 @@ function normalizeAiPayload(
   parsed: RawAiPayload,
   angle: ContentAngle,
   pollinationsKey?: string,
-): Partial<StudioProject> {
+): GeneratedProjectResult {
   const defaultFormulas = ['Stat Shock', 'Contrarian', 'Stakes', 'Open Loop'];
   const hooks: HookOption[] = Array.isArray(parsed.hooks)
     ? parsed.hooks
@@ -831,6 +1014,16 @@ function normalizeAiPayload(
   const beats = tightenBeatPacing(rawBeats);
   const metadata = normalizeMetadata(parsed.metadata);
   const recommendation = normalizeRecommendation(parsed.audioRecommendation, angle);
+  const rawBrief = parsed.storyBrief;
+  const storyBrief: StoryBrief | undefined =
+    rawBrief && (rawBrief.thesis?.trim() || rawBrief.tension?.trim() || rawBrief.takeaway?.trim())
+      ? {
+          thesis: rawBrief.thesis?.trim() || '',
+          tension: rawBrief.tension?.trim() || '',
+          takeaway: rawBrief.takeaway?.trim() || '',
+          visualMetaphor: rawBrief.visualMetaphor?.trim() || undefined,
+        }
+      : undefined;
 
   return {
     hooks,
@@ -838,6 +1031,7 @@ function normalizeAiPayload(
     musicVibe: normalizeVibe(parsed.musicVibe, angle),
     recommendation,
     metadata,
+    storyBrief,
   };
 }
 
@@ -882,225 +1076,398 @@ function extractCodeSnippet(rawInput: string): string {
   return `// Zero-cost local pipeline\nconst stream = canvas.captureStream(30);\nconst audio = engine.getExportStream();\n\nconst rec = new MediaRecorder(\n  new MediaStream([...stream.getTracks(),\n    ...(audio?.getTracks() ?? [])])\n);\nrec.start();`;
 }
 
-function buildDeterministicFallback(
-  rawInput: string,
-  angle: ContentAngle,
-  pollinationsKey?: string,
-): Partial<StudioProject> {
-  const subject = extractSubject(rawInput);
-  const code = extractCodeSnippet(rawInput);
-
-  const hooksByAngle: Record<ContentAngle, HookOption[]> = {
-    build: [
-      {
-        tag: 'Builder Proof',
-        text: `I replaced five paid tools for ${subject} in one local workspace.`,
-      },
-      {
-        tag: 'Curiosity Gap',
-        text: `Most devs overcomplicate ${subject}—here is the 20-line fix.`,
-      },
-      {
-        tag: 'Fast Breakdown',
-        text: `How I shipped ${subject} today with zero monthly server cost.`,
-      },
-    ],
-    review: [
-      {
-        tag: 'Curiosity Gap',
-        text: `Stop paying subscriptions for ${subject} before seeing this setup.`,
-      },
-      {
-        tag: 'Builder Proof',
-        text: `I benchmarked ${subject} on real code—the bottleneck surprised me.`,
-      },
-      {
-        tag: 'Fast Breakdown',
-        text: `The honest tradeoff nobody mentions about ${subject}.`,
-      },
-    ],
-    breakdown: [
-      {
-        tag: 'Fast Breakdown',
-        text: `Here is how ${subject} actually works under the hood in 20 seconds.`,
-      },
-      {
-        tag: 'Curiosity Gap',
-        text: `Why ${subject} feels instant when 90% of apps lag here.`,
-      },
-      {
-        tag: 'Builder Proof',
-        text: `The exact mental model behind ${subject}, shown in real code.`,
-      },
-    ],
-  };
-
-  const look = classifyTopicLook(rawInput);
-  const hooks = hooksByAngle[angle]
-    .concat([
-      {
-        tag: 'Open Loop',
-        formula: 'Open Loop',
-        text: `Watch till step 3 on ${subject}—that single shift changes everything.`,
-      },
-    ])
-    .map((h, i) => {
-      const formula = h.formula || h.tag || ['Stat Shock', 'Contrarian', 'Stakes', 'Open Loop'][i] || 'Hook';
-      const graded = scoreHookCandidate(h.text, formula);
-      return {
-        ...h,
-        formula,
-        score: graded.score,
-        reason: graded.reason,
-        openLoop: 'Pay close attention to #3—that is where everything flips.',
-      };
-    })
-    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-
-  const prompt1 = `Moody cinematic editorial portrait and glowing display lighting, dramatic cobalt and amber rim light, shallow depth of field, 9:16 vertical`;
-
-  const beats: Beat[] = [
-    {
-      id: `beat-${Date.now()}-0`,
-      duration: 3.4,
-      narration: ensureSentencePunctuation(hooks[0].text),
-      visualType: 'ai',
+function buildDynamicBeatByPreset(
+  preset: MotionPreset,
+  id: string,
+  subject: string,
+  code: string,
+  accent: MotionAccent,
+  look: 'editorial' | 'kinetic-dev',
+  prompt1: string,
+  outroStyle: OutroStyle,
+  customOutro?: string,
+): Beat {
+  const shortSub = subject.split(/\s+/).slice(0, 4).join(' ');
+  if (preset === 'code-wall') {
+    return {
+      id,
+      duration: 3.8,
+      narration: `The single detail inside ${subject} that changes everything is easy to miss at first.`,
+      visualType: 'motion',
+      motionPreset: 'code-wall',
+      lookVariant: look,
+      motionHeadline: shortSub,
+      motionMetric: 'KEY MOMENT',
+      motionAccent: accent,
+      visualKeywords: `Zooming in on ${shortSub}`,
+      transition: 'zoom',
+      sfx: 'subdrop',
       prompt: prompt1,
       codeSnippet: code,
-      sfx: 'subdrop',
-      transition: 'zoom',
+    };
+  }
+  if (preset === 'type-flip') {
+    return {
+      id,
+      duration: 4.2,
+      narration: `Most people look at ${subject} backwards until one clear shift flips the picture.`,
+      visualType: 'motion',
+      motionPreset: 'type-flip',
       lookVariant: look,
-      isColdOpen: true,
-      highlightWord: extractHighlightWord(hooks[0].text),
-      motionHeadline: 'BEFORE YOU SCROLL',
-      imageUrl: buildFluxImageUrl(prompt1, 101, pollinationsKey),
-    },
-    {
-      id: `beat-${Date.now()}-1`,
+      motionHeadline: `Re-thinking ${shortSub}`,
+      motionMetric: 'THE SHIFT',
+      motionPoints: [`Not just ${shortSub}.`, 'The real tension.'],
+      motionAccent: accent,
+      transition: 'flash',
+      sfx: 'subdrop',
+      prompt: prompt1,
+      codeSnippet: '',
+    };
+  }
+  if (preset === 'split-compare') {
+    return {
+      id,
+      duration: 4.4,
+      narration: `Notice the difference between reacting to ${subject} and actually understanding why it works.`,
+      visualType: 'motion',
+      motionPreset: 'split-compare',
+      lookVariant: look,
+      motionHeadline: `${shortSub}: Two Perspectives`,
+      uiTitle: 'SURFACE VIEW',
+      uiActionLabel: `Guessing at ${shortSub}`,
+      uiDoneLabel: 'Misses the root cause',
+      paperTitle: 'REAL STORY',
+      paperTotal: `Seeing how it actually works`,
+      paperSubtitle: 'Clearer decisions every time',
+      motionAccent: accent,
+      transition: 'slide-up',
+      sfx: 'whoosh',
+      prompt: prompt1,
+      codeSnippet: '',
+    };
+  }
+  if (preset === 'receipt-card') {
+    return {
+      id,
+      duration: 4.5,
+      narration: `When you lay ${subject} out honestly, the tradeoff becomes impossible to ignore.`,
+      visualType: 'motion',
+      motionPreset: 'receipt-card',
+      lookVariant: 'editorial',
+      motionHeadline: `${shortSub} Breakdown`,
+      paperTitle: shortSub.toUpperCase().slice(0, 20),
+      paperSubtitle: 'REALITY CHECK',
+      paperTotal: 'ONE KEY SHIFT',
+      paperCircled: true,
+      motionPoints: ['Surface effort | High', 'Core bottleneck | Unseen', 'Clear strategy | Focused'],
+      transition: 'slide-up',
+      sfx: 'whoosh',
+      prompt: prompt1,
+      codeSnippet: '',
+    };
+  }
+  if (preset === 'ui-popup') {
+    return {
+      id,
+      duration: 4.2,
+      narration: `Once the insight clicks, turning ${subject} into action takes one deliberate move.`,
+      visualType: 'motion',
+      motionPreset: 'ui-popup',
+      lookVariant: look,
+      motionHeadline: `Put ${shortSub} into motion`,
+      motionMetric: 'NEXT STEP',
+      uiTitle: shortSub.toUpperCase().slice(0, 22),
+      uiActionLabel: 'Try the shift',
+      uiDoneLabel: 'In motion ✓',
+      transition: 'zoom',
+      sfx: 'keystroke',
+      prompt: prompt1,
+      codeSnippet: '',
+    };
+  }
+  if (preset === 'chapter-card') {
+    return {
+      id,
       duration: 3.6,
-      narration: `Pay close attention to the third step on ${subject}, because that is where the real shift happens.`,
+      narration: `Pay attention to the third part of ${subject}—that is where the real lesson lands.`,
       visualType: 'motion',
       motionPreset: 'chapter-card',
       lookVariant: look,
-      motionHeadline: 'The step most people miss',
+      motionHeadline: `What matters in ${shortSub}`,
       motionMetric: 'OPEN LOOP',
       focusTotal: 3,
       focusSlot: 3,
       transition: 'flash',
       sfx: 'subdrop',
-      prompt: '',
+      prompt: prompt1,
       codeSnippet: '',
-    },
-    {
-      id: `beat-${Date.now()}-2`,
-      duration: 4.5,
-      narration: `Compare doing this the slow way versus one focused workflow on ${subject}.`,
+    };
+  }
+  if (preset === 'orbit-outro') {
+    return {
+      id,
+      duration: 5.5,
+      narration: buildUniqueOutroLine(outroStyle, subject, customOutro),
       visualType: 'motion',
-      motionPreset: 'receipt-card',
-      lookVariant: 'editorial',
-      motionHeadline: 'Same hours.',
-      paperTitle: 'WORKFLOW PROOF',
-      paperSubtitle: 'COMPARE',
-      paperTotal: '3X FASTER',
-      paperCircled: true,
-      motionPoints: ['Old process | 3 hrs', 'New system | 40 min', 'Revisions | Zero'],
-      transition: 'slide-up',
+      motionPreset: 'orbit-outro',
+      lookVariant: look,
+      motionHeadline: `What is your take?`,
+      motionMetric: 'YOUR TURN',
+      motionPoints: ['Drop your view below', 'Follow for more stories'],
+      motionAccent: accent,
+      transition: 'crossfade',
       sfx: 'whoosh',
-      prompt: '',
+      prompt: prompt1,
       codeSnippet: '',
-    },
-    {
-      id: `beat-${Date.now()}-3`,
-      duration: 4.2,
-      narration: `One clean click turns the draft into a finished output you can ship right now.`,
+    };
+  }
+  if (preset === 'stat-counter') {
+    return {
+      id,
+      duration: 4.0,
+      narration: `That shift quietly compounds every single time you apply it to ${subject}.`,
       visualType: 'motion',
-      motionPreset: 'ui-popup',
-      lookVariant: 'kinetic-dev',
-      motionHeadline: 'Ship with one click',
-      motionMetric: 'READY TO SEND',
-      uiTitle: `${subject.slice(0, 18).toUpperCase().replace(/\s+/g, '_')}.MP4`,
-      uiActionLabel: 'Export & post',
-      uiDoneLabel: 'Ready to post ✓',
+      motionPreset: 'stat-counter',
+      lookVariant: look,
+      motionHeadline: shortSub,
+      motionMetric: '3X',
+      motionAccent: accent,
       transition: 'zoom',
-      sfx: 'keystroke',
-      prompt: '',
+      sfx: 'subdrop',
+      prompt: prompt1,
       codeSnippet: '',
-    },
-    {
-      id: `beat-${Date.now()}-4`,
-      duration: 4.8,
-      narration: `Most people rush past how ${subject} really works, and that is exactly where the biggest mistakes start.`,
+    };
+  }
+  if (preset === 'node-network') {
+    return {
+      id,
+      duration: 4.6,
+      narration: `Everything in ${subject} connects back to a single cause-and-effect loop.`,
       visualType: 'motion',
-      motionPreset: 'kinetic-title',
-      motionHeadline: 'The Hidden Catch',
-      motionMetric: 'CONTEXT',
-      motionAccent: 'indigo',
+      motionPreset: 'node-network',
+      lookVariant: look,
+      motionHeadline: `How ${shortSub} Connects`,
+      motionPoints: ['Starting assumption', 'The turning point', 'Lasting outcome'],
+      motionAccent: accent,
+      transition: 'slide-left',
+      sfx: 'whoosh',
       prompt: prompt1,
       codeSnippet: '',
-      sfx: 'whoosh',
-    },
-    {
-      id: `beat-${Date.now()}-5`,
-      duration: 7,
-      narration: 'Instead of juggling disconnected pieces, break the workflow down into one crisp sequence where every step feeds the next.',
-      visualType: 'code',
-      prompt: prompt1,
-      codeSnippet: code,
-      sfx: 'keystroke',
-    },
-    {
-      id: `beat-${Date.now()}-6`,
-      duration: 7,
-      narration: 'Every stage runs cleanly from start to finish with predictable timing, clear structure, and zero dropped frames at the end.',
-      visualType: 'ai',
-      prompt: `Clean minimalist architectural studio desk at blue hour with crisp geometric lighting, 9:16 vertical editorial composition`,
-      codeSnippet: code,
-      sfx: 'whoosh',
-      imageUrl: buildFluxImageUrl(
-        `Clean minimalist architectural studio desk at blue hour with crisp geometric lighting, 9:16 vertical editorial composition`,
-        202,
-        pollinationsKey,
-      ),
-    },
-    {
-      id: `beat-${Date.now()}-7`,
-      duration: 6,
-      narration: `Once you see the full picture behind ${subject}, the whole process feels simpler, faster, and far more reliable to repeat.`,
+    };
+  }
+  if (preset === 'audio-pulse') {
+    return {
+      id,
+      duration: 3.8,
+      narration: `Once you notice this tension in ${subject}, you cannot unsee it.`,
       visualType: 'motion',
-      motionPreset: 'step-flow',
-      motionHeadline: 'Full Workflow',
-      motionPoints: ['Grab attention fast', 'Build real depth', 'Close with impact'],
-      motionAccent: 'cyan',
+      motionPreset: 'audio-pulse',
+      lookVariant: look,
+      motionHeadline: shortSub,
+      motionMetric: 'KEY MOMENT',
+      motionAccent: accent,
+      transition: 'flash',
+      sfx: 'subdrop',
       prompt: prompt1,
       codeSnippet: '',
-      sfx: 'whoosh',
-    },
-    {
-      id: `beat-${Date.now()}-8`,
-      duration: 6,
-      narration: buildUniqueOutroLine('follow-question', subject),
-      visualType: 'motion',
-      motionPreset: 'kinetic-title',
-      motionHeadline: 'Follow for more',
-      motionMetric: 'YOUR TAKE?',
-      motionAccent: 'indigo',
-      prompt: prompt1,
-      codeSnippet: '',
-      sfx: 'whoosh',
-    },
-  ];
+    };
+  }
+  return {
+    id,
+    duration: 4.6,
+    narration: `The biggest misconception about ${subject} is treating it like a surface detail.`,
+    visualType: 'motion',
+    motionPreset: 'kinetic-title',
+    lookVariant: look,
+    motionHeadline: shortSub,
+    motionMetric: 'CORE IDEA',
+    motionAccent: accent,
+    prompt: prompt1,
+    codeSnippet: '',
+    sfx: 'whoosh',
+    transition: 'slide-up',
+  };
+}
 
-  const vibe: MusicVibe =
-    angle === 'review' ? 'phonk' : angle === 'build' ? 'lofi' : 'synthwave';
+function buildDeterministicFallback(
+  rawInput: string,
+  angle: ContentAngle,
+  pollinationsKey?: string,
+  recipe?: DirectorRecipe,
+  outroStyle: OutroStyle = 'follow-question',
+  customOutro?: string,
+): Partial<StudioProject> {
+  const subject = extractSubject(rawInput);
+  const code = extractCodeSnippet(rawInput);
+  const activeRecipe = recipe ?? pickDynamicDirectorRecipe(rawInput, 'auto').recipe;
+  const look: 'editorial' | 'kinetic-dev' =
+    activeRecipe.styleFamily === 'kinetic-dev'
+      ? 'kinetic-dev'
+      : activeRecipe.styleFamily === 'editorial'
+        ? 'editorial'
+        : classifyTopicLook(rawInput);
+
+  const hooksByAngle: Record<ContentAngle, HookOption[]> = {
+    build: [
+      { tag: 'Builder Proof', formula: 'Confessional Stakes', text: `I replaced five paid tools for ${subject} in one local workspace.` },
+      { tag: 'Contrarian', formula: 'Contrarian Claim', text: `Most devs overcomplicate ${subject}—here is the 20-line fix.` },
+      { tag: 'Stat Shock', formula: 'Stat Shock', text: `How I cut ${subject} time by 70% with zero monthly cost.` },
+      { tag: 'Open Loop', formula: 'Open Loop', text: `Watch till step 3 on ${subject}—that single shift changes everything.` },
+    ],
+    review: [
+      { tag: 'Contrarian', formula: 'Contrarian Claim', text: `Stop paying subscriptions for ${subject} before seeing this setup.` },
+      { tag: 'Stakes', formula: 'Confessional Stakes', text: `I benchmarked ${subject} on real work—the bottleneck surprised me.` },
+      { tag: 'Stat Shock', formula: 'Stat Shock', text: `1 in 5 creators actually get ${subject} right on the first try.` },
+      { tag: 'Open Loop', formula: 'Open Loop', text: `The honest tradeoff nobody mentions about ${subject} hits at step 3.` },
+    ],
+    breakdown: [
+      { tag: 'Stat Shock', formula: 'Stat Shock', text: `Why ${subject} feels instant when 90% of setups lag here.` },
+      { tag: 'Open Loop', formula: 'Open Loop', text: `Here is how ${subject} actually works—wait for the final twist.` },
+      { tag: 'Contrarian', formula: 'Contrarian Claim', text: `Everyone teaches ${subject} backwards. Flip this one step.` },
+      { tag: 'Stakes', formula: 'Confessional Stakes', text: `I broke ${subject} three times before discovering this mental model.` },
+    ],
+  };
+
+  // Shuffle hooks dynamically so repeated generations feel distinct
+  const rawHooks = [...hooksByAngle[angle]];
+  for (let i = rawHooks.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rawHooks[i], rawHooks[j]] = [rawHooks[j], rawHooks[i]];
+  }
+  const hooks = rawHooks.map((h) => {
+    const formula = h.formula || h.tag;
+    const graded = scoreHookCandidate(h.text, formula);
+    return {
+      ...h,
+      formula,
+      score: Math.min(98, graded.score + Math.floor(Math.random() * 4)),
+      reason: graded.reason,
+      openLoop: 'Pay close attention to #3—that is where everything flips.',
+    };
+  });
+  hooks.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+
+  const prompt1 =
+    look === 'kinetic-dev'
+      ? `Crisp dark minimalist developer studio with electric cobalt monitor glow, architectural shadows, 9:16 vertical`
+      : `Moody cinematic editorial portrait and glowing display lighting, dramatic cobalt and amber rim light, shallow depth of field, 9:16 vertical`;
+
+  const ts = Date.now();
+  const palette = activeRecipe.accentPalette;
+  const pickAccent = (i: number): MotionAccent => palette[i % palette.length] ?? 'indigo';
+
+  const openerIsCodeWall = activeRecipe.id === 'hidden-mechanism';
+  const openerIsTypeFlip = activeRecipe.id === 'myth-vs-reality' || activeRecipe.id === 'sharp-thesis';
+
+  const firstBeat: Beat = openerIsCodeWall
+    ? {
+        id: `beat-${ts}-0`,
+        duration: 3.4,
+        narration: ensureSentencePunctuation(hooks[0].text),
+        visualType: 'motion',
+        motionPreset: 'code-wall',
+        lookVariant: 'kinetic-dev',
+        isColdOpen: true,
+        highlightWord: extractHighlightWord(hooks[0].text),
+        motionHeadline: extractHighlightWord(hooks[0].text),
+        motionMetric: 'ts',
+        motionAccent: pickAccent(0),
+        visualKeywords: 'OPENING HOOK',
+        transition: 'glitch',
+        sfx: 'subdrop',
+        prompt: prompt1,
+        codeSnippet: code,
+      }
+    : openerIsTypeFlip
+      ? {
+          id: `beat-${ts}-0`,
+          duration: 3.4,
+          narration: ensureSentencePunctuation(hooks[0].text),
+          visualType: 'motion',
+          motionPreset: 'type-flip',
+          lookVariant: 'kinetic-dev',
+          isColdOpen: true,
+          highlightWord: extractHighlightWord(hooks[0].text),
+          motionHeadline: hooks[0].text.split(/\s+/).slice(0, 3).join(' '),
+          motionMetric: 'HOOK',
+          motionPoints: [hooks[0].text.split(/\s+/).slice(0, 3).join(' '), extractHighlightWord(hooks[0].text)],
+          motionAccent: pickAccent(0),
+          transition: 'flash',
+          sfx: 'subdrop',
+          prompt: prompt1,
+          codeSnippet: '',
+        }
+      : {
+          id: `beat-${ts}-0`,
+          duration: 3.4,
+          narration: ensureSentencePunctuation(hooks[0].text),
+          visualType: 'ai',
+          prompt: prompt1,
+          codeSnippet: code,
+          sfx: 'subdrop',
+          transition: 'zoom',
+          lookVariant: look,
+          isColdOpen: true,
+          highlightWord: extractHighlightWord(hooks[0].text),
+          motionHeadline: 'BEFORE YOU SCROLL',
+          imageUrl: buildFluxImageUrl(prompt1, Math.floor(Math.random() * 800) + 100, pollinationsKey),
+        };
+
+  const middlePresets = activeRecipe.motionSequence.slice(0, -1);
+  const generatedMiddle: Beat[] = middlePresets.map((preset, i) =>
+    buildDynamicBeatByPreset(
+      preset,
+      `beat-${ts}-${i + 1}`,
+      subject,
+      code,
+      pickAccent(i + 1),
+      look,
+      prompt1,
+      outroStyle,
+      customOutro,
+    ),
+  );
+
+  // Inject one visual breathing AI scene midway for rhythm
+  const brollPrompt = `Clean minimalist architectural studio desk at blue hour with crisp geometric lighting, 9:16 vertical editorial composition`;
+  generatedMiddle.splice(Math.min(3, generatedMiddle.length), 0, {
+    id: `beat-${ts}-ai-mid`,
+    duration: 4.0,
+    narration: 'Every stage runs cleanly from start to finish with zero dropped momentum.',
+    visualType: 'ai',
+    lookVariant: look,
+    prompt: brollPrompt,
+    codeSnippet: code,
+    sfx: 'whoosh',
+    transition: 'crossfade',
+    imageUrl: buildFluxImageUrl(brollPrompt, Math.floor(Math.random() * 800) + 200, pollinationsKey),
+  });
+
+  const outroBeat = buildDynamicBeatByPreset(
+    activeRecipe.outroPreset,
+    `beat-${ts}-end`,
+    subject,
+    code,
+    pickAccent(0),
+    look,
+    prompt1,
+    outroStyle,
+    customOutro,
+  );
+
+  const beats: Beat[] = [firstBeat, ...generatedMiddle, outroBeat];
+  const vibes: MusicVibe[] =
+    activeRecipe.styleFamily === 'kinetic-dev' ? ['synthwave', 'phonk'] : ['lofi', 'synthwave'];
+  const vibe = vibes[Math.floor(Math.random() * vibes.length)];
 
   return {
     hooks,
     beats,
     musicVibe: vibe,
     metadata: {
-      title: `${subject} — Full Breakdown`,
-      caption: `Breaking down ${subject} from start to finish.\n\nWhat do you think? Drop your take below and follow for more.`,
-      tags: '#coding #storytelling #softwareengineering #shorts #reels',
+      title: `${subject} — ${activeRecipe.label}`,
+      caption: `Breaking down ${subject} (${activeRecipe.label} cut).\n\nWhat do you think? Drop your take below and follow for more.`,
+      tags: '#coding #storytelling #motiondesign #shorts #reels',
     },
   };
 }
@@ -1115,18 +1482,37 @@ export async function generateProjectFromPrompt(
     targetDurationSec?: TargetDurationSec;
     outroStyle?: OutroStyle;
     customOutro?: string;
+    styleMode?: DirectorStyleMode;
+    recipeId?: string;
   },
-): Promise<Partial<StudioProject>> {
+): Promise<GeneratedProjectResult> {
   void geminiKey;
   const targetDurationSec = options?.targetDurationSec ?? 60;
   const outroStyle = options?.outroStyle ?? 'follow-question';
   const customOutro = options?.customOutro ?? '';
+  const { recipe, seed, recentRecipes } = pickDynamicDirectorRecipe(
+    rawInput,
+    options?.styleMode ?? 'auto',
+    options?.recipeId,
+  );
 
   try {
     const res = await fetch('/api/ai/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rawInput, angle, targetDurationSec, outroStyle, customOutro }),
+      body: JSON.stringify({
+        rawInput,
+        angle,
+        targetDurationSec,
+        outroStyle,
+        customOutro,
+        generationSeed: seed,
+        recipeId: recipe.id,
+        recipeLabel: recipe.label,
+        recipeBlueprint: recipe.promptBlueprint,
+        recipeStyleFamily: recipe.styleFamily,
+        recentRecipes,
+      }),
     });
 
     if (res.ok) {
@@ -1135,12 +1521,14 @@ export async function generateProjectFromPrompt(
       if (normalized.beats && normalized.beats.length > 0) {
         return {
           ...normalized,
+          activeLens: recipe.label,
           beats: ensureClosingOutroBeat(
             normalized.beats,
             extractSubject(rawInput),
             outroStyle,
             customOutro,
             true,
+            recipe.outroPreset,
           ),
         };
       }
@@ -1192,7 +1580,7 @@ export async function generateProjectFromPrompt(
     }
   }
 
-  return buildDeterministicFallback(rawInput, angle, pollinationsKey);
+  return buildDeterministicFallback(rawInput, angle, pollinationsKey, recipe, outroStyle, customOutro);
 }
 
 export function stripSubtitleTimestamps(raw: string): string {
@@ -1286,8 +1674,10 @@ export async function generateProjectFromScript(
     appendOutro?: boolean;
     outroStyle?: OutroStyle;
     customOutro?: string;
+    styleMode?: DirectorStyleMode;
+    recipeId?: string;
   },
-): Promise<Partial<StudioProject>> {
+): Promise<GeneratedProjectResult> {
   const cleaned = stripSubtitleTimestamps(rawScript);
   if (!cleaned) {
     throw new Error('Please paste or upload a non-empty script.');
@@ -1295,12 +1685,29 @@ export async function generateProjectFromScript(
   const appendOutro = options?.appendOutro !== false;
   const outroStyle = options?.outroStyle ?? 'follow-question';
   const customOutro = options?.customOutro ?? '';
+  const { recipe, seed, recentRecipes } = pickDynamicDirectorRecipe(
+    cleaned,
+    options?.styleMode ?? 'auto',
+    options?.recipeId,
+  );
 
   try {
     const res = await fetch('/api/ai/script-to-video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scriptText: cleaned, angle, appendOutro, outroStyle, customOutro }),
+      body: JSON.stringify({
+        scriptText: cleaned,
+        angle,
+        appendOutro,
+        outroStyle,
+        customOutro,
+        generationSeed: seed,
+        recipeId: recipe.id,
+        recipeLabel: recipe.label,
+        recipeBlueprint: recipe.promptBlueprint,
+        recipeStyleFamily: recipe.styleFamily,
+        recentRecipes,
+      }),
     });
 
     if (res.ok) {
@@ -1309,12 +1716,14 @@ export async function generateProjectFromScript(
       if (normalized.beats && normalized.beats.length > 0) {
         return {
           ...normalized,
+          activeLens: recipe.label,
           beats: ensureClosingOutroBeat(
             normalized.beats,
             extractSubject(cleaned),
             outroStyle,
             customOutro,
             appendOutro,
+            recipe.outroPreset,
           ),
         };
       }
@@ -1332,6 +1741,7 @@ export async function generateProjectFromScript(
       outroStyle,
       customOutro,
       appendOutro,
+      recipe.outroPreset,
     ),
   };
 }

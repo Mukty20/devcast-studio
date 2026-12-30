@@ -234,11 +234,31 @@ interface CaptionChunkInfo {
   chunkProgress: number;
 }
 
+function wordSpeakWeight(word: string): { speak: number; pauseAfter: number } {
+  const clean = word.toLowerCase().replace(/[^a-z0-9]/g, '');
+  let syl = 1;
+  if (clean) {
+    if (/^\d+$/.test(clean)) {
+      syl = Math.max(1, clean.length * 0.9);
+    } else if (clean.length > 3) {
+      const groups = clean.match(/[aeiouy]+/g);
+      syl = groups ? groups.length : 1;
+      if (clean.endsWith('e') && syl > 1 && !clean.endsWith('le')) syl -= 1;
+      syl = Math.max(1, syl);
+    }
+  }
+  const speak = Math.max(0.85, syl * 0.72 + 0.35);
+  let pauseAfter = 0;
+  if (/[.!?]["'”’)\]]*$/.test(word)) pauseAfter = 1.45;
+  else if (/[,;:—–-]["'”’)\]]*$/.test(word)) pauseAfter = 0.65;
+  return { speak, pauseAfter };
+}
+
 function getCaptionChunkInfo(narration: string, progress: number, wordsPerChunk = 3): CaptionChunkInfo | null {
   const words = narration.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return null;
 
-  // Smart 2–3 word chunking: prefer 2 words when words are long, 3 when short/snappy
+  // Smart 2–3 word chunking: prefer 2 words when words are long or end on punctuation.
   const chunks: string[][] = [];
   let cursor = 0;
   while (cursor < words.length) {
@@ -258,25 +278,38 @@ function getCaptionChunkInfo(narration: string, progress: number, wordsPerChunk 
     cursor += take;
   }
 
-  const weights = chunks.map((chunkWords) => {
-    const joined = chunkWords.join(' ');
-    const cleanLen = joined.replace(/\s+/g, '').length;
-    const pause = (joined.match(/[.!?]/g)?.length ?? 0) * 5 + (joined.match(/[,;:—–-]/g)?.length ?? 0) * 2.5;
-    return Math.max(3, cleanLen + pause);
+  // Separate spoken duration from trailing pause so punctuation pauses AFTER its word.
+  const chunkTimings = chunks.map((chunkWords) => {
+    const wordMeta = chunkWords.map((w) => wordSpeakWeight(w));
+    const total = wordMeta.reduce((s, m) => s + m.speak + m.pauseAfter, 0);
+    return { wordMeta, total: Math.max(0.85, total) };
   });
-  const totalWeight = weights.reduce((s, w) => s + w, 0) || 1;
+
+  const totalWeight = chunkTimings.reduce((s, ct) => s + ct.total, 0) || 1;
   const target = Math.max(0, Math.min(0.9999, progress)) * totalWeight;
 
   let acc = 0;
   for (let i = 0; i < chunks.length; i++) {
-    const w = weights[i];
-    if (target <= acc + w || i === chunks.length - 1) {
-      const chunkProgress = Math.max(0, Math.min(1, (target - acc) / Math.max(1, w)));
+    const ct = chunkTimings[i];
+    if (target <= acc + ct.total || i === chunks.length - 1) {
+      const localTarget = Math.max(0, target - acc);
+      const chunkProgress = Math.max(0, Math.min(1, localTarget / ct.total));
       const chunkWords = chunks[i];
-      const activeWordIdx = Math.min(chunkWords.length - 1, Math.floor(chunkProgress * chunkWords.length));
+
+      let wAcc = 0;
+      let activeWordIdx = chunkWords.length - 1;
+      for (let w = 0; w < chunkWords.length; w++) {
+        const wm = ct.wordMeta[w];
+        if (localTarget <= wAcc + wm.speak + wm.pauseAfter || w === chunkWords.length - 1) {
+          activeWordIdx = w;
+          break;
+        }
+        wAcc += wm.speak + wm.pauseAfter;
+      }
+
       return { words: chunkWords, activeWordIdx, chunkProgress };
     }
-    acc += w;
+    acc += ct.total;
   }
   const last = chunks[chunks.length - 1];
   return { words: last, activeWordIdx: last.length - 1, chunkProgress: 1 };
@@ -1024,6 +1057,518 @@ function drawColdOpenOverlay(
   ctx.restore();
 }
 
+function drawCodeWallVisual(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: Beat,
+  progress: number,
+): void {
+  const accent = MOTION_ACCENT_HEX[beat.motionAccent ?? 'indigo'] ?? MOTION_ACCENT_HEX.indigo;
+  const focusColor = beat.lookVariant === 'editorial' ? '#fb7185' : accent.primary;
+
+  // Topic-native background stream: pull real phrases from the user's own beat narration or snippet!
+  const sourceText = [beat.codeSnippet, beat.narration, beat.motionHeadline, beat.visualKeywords]
+    .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    .join(' ');
+  const tokens = sourceText
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/(?<=[,.;:!?])\s+|\s+/)
+    .filter((t) => t.length > 2);
+
+  const streamLines: string[] = [];
+  if (beat.codeSnippet && beat.codeSnippet.trim().length > 6) {
+    streamLines.push(...beat.codeSnippet.split('\n').map((l) => l.trim()).filter(Boolean));
+  }
+  for (let i = 0; i < Math.max(8, tokens.length); i += 3) {
+    const slice = tokens.slice(i, i + 3).join(' ');
+    if (slice) streamLines.push(slice);
+  }
+  const safeStream = streamLines.length > 0 ? streamLines : [beat.motionHeadline || 'Focus here'];
+
+  // Hero phrase isolated from the stream
+  const focusPhrase = (
+    beat.motionHeadline?.trim() ||
+    beat.highlightWord?.trim() ||
+    beat.narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 4).join(' ') ||
+    'The key moment'
+  ).slice(0, 28);
+
+  const tagLabel = (beat.motionMetric?.trim() || 'KEY LINE').toUpperCase().slice(0, 12);
+  const isMono = beat.visualType === 'code' || /[{}();=<>]/.test(focusPhrase);
+
+  // Rich atmospheric dark backdrop
+  const bg = ctx.createLinearGradient(0, 0, 0, height);
+  bg.addColorStop(0, '#07090f');
+  bg.addColorStop(0.5, '#0b101b');
+  bg.addColorStop(1, '#06080d');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Drifting low-opacity narrative stream (depth of field background)
+  ctx.save();
+  ctx.font = isMono ? '500 15px "JetBrains Mono", monospace' : '600 18px "Plus Jakarta Sans", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  const rowH = 38;
+  const drift = progress * 54;
+  const rows = Math.ceil(height / rowH) + 3;
+  for (let r = -1; r < rows; r++) {
+    const y = r * rowH + (drift % rowH) - rowH * 0.5;
+    const dist = Math.abs(y - height * 0.43);
+    const alpha = Math.max(0.03, Math.min(0.18, 0.22 - dist / (height * 0.52)));
+    const txt = safeStream[Math.abs(r) % safeStream.length];
+    const xShift = r % 2 === 0 ? -12 + (r * 19) % 40 : 18 + (r * 13) % 34;
+    ctx.fillStyle = `rgba(203, 213, 225, ${alpha.toFixed(3)})`;
+    ctx.fillText(txt, xShift, y);
+  }
+  ctx.restore();
+
+  // Radial optical spotlight drawing the eye to the exact story beat
+  const bandY = height * 0.43;
+  const spot = ctx.createRadialGradient(width / 2, bandY, 36, width / 2, bandY, 340);
+  spot.addColorStop(0, `${focusColor}24`);
+  spot.addColorStop(0.55, 'rgba(7, 9, 15, 0.78)');
+  spot.addColorStop(1, 'rgba(6, 8, 13, 0.96)');
+  ctx.fillStyle = spot;
+  ctx.fillRect(0, 0, width, height);
+
+  // Sleek hairline shutter rails framing the locked-on phrase
+  const openT = easeOutCubic(Math.min(1, progress / 0.28));
+  const halfGap = 62 * openT + 14;
+  ctx.save();
+  ctx.strokeStyle = `${focusColor}99`;
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(42, bandY - halfGap);
+  ctx.lineTo(width - 42, bandY - halfGap);
+  ctx.moveTo(42, bandY + halfGap);
+  ctx.lineTo(width - 42, bandY + halfGap);
+  ctx.stroke();
+
+  // Tag eyebrow above top rail
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  ctx.fillStyle = focusColor;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  ctx.globalAlpha = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.08) / 0.24)));
+  ctx.fillText(tagLabel, 44, bandY - halfGap - 10);
+
+  // Right-side reading progress tick
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
+  ctx.fillText(`${Math.round(progress * 100)}%`, width - 44, bandY - halfGap - 10);
+  ctx.restore();
+
+  // Hero locked-on phrase with crisp spring arrival
+  const pop = easeOutBack(Math.min(1, progress / 0.3));
+  ctx.save();
+  ctx.translate(width / 2, bandY);
+  ctx.scale(0.92 + 0.08 * pop, 0.92 + 0.08 * pop);
+  ctx.globalAlpha = Math.min(1, progress / 0.18);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const heroFont = isMono
+    ? focusPhrase.length <= 16 ? '700 38px "JetBrains Mono", monospace' : '700 26px "JetBrains Mono", monospace'
+    : focusPhrase.length <= 14 ? '800 50px "Plus Jakarta Sans", sans-serif' : '800 38px "Plus Jakarta Sans", sans-serif';
+  ctx.font = heroFont;
+
+  const lines = wrapCanvasText(ctx, focusPhrase, width - 96, 2);
+  const lh = isMono ? 44 : 54;
+  lines.forEach((ln, i) => {
+    const ly = (i - (lines.length - 1) / 2) * lh;
+    // Soft underline highlight sweep on the active word
+    if (i === lines.length - 1) {
+      const lw = ctx.measureText(ln).width;
+      const sweep = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.18) / 0.36)));
+      ctx.fillStyle = `${focusColor}44`;
+      drawRoundedRect(ctx, -lw / 2 - 6, ly + 10, (lw + 12) * sweep, 10, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(ln, 0, ly, width - 92);
+  });
+  ctx.restore();
+
+  // Subtle supporting takeaway below lower rail
+  const sub = beat.visualKeywords?.trim() || beat.visualReason?.split('.')[0]?.trim() || '';
+  if (sub) {
+    ctx.save();
+    ctx.globalAlpha = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.25) / 0.3)));
+    ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(sub.slice(0, 44), width / 2, bandY + halfGap + 18, width - 90);
+    ctx.restore();
+  }
+
+  drawSubtleGrain(ctx, width, height, 0.14);
+}
+
+function drawTypeFlipVisual(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: Beat,
+  progress: number,
+): void {
+  const accent = MOTION_ACCENT_HEX[beat.motionAccent ?? 'indigo'] ?? MOTION_ACCENT_HEX.indigo;
+  const accentHex = beat.lookVariant === 'editorial' ? '#e11d48' : accent.primary;
+
+  // Build crisp sequential beats from the actual narration/points (zero canned filler)
+  const rawSlides = (beat.motionPoints && beat.motionPoints.length > 0
+    ? beat.motionPoints
+    : beat.narration
+        .split(/(?<=[.!?—])\s+/)
+        .map((s) => s.trim().replace(/[.!?]+$/, ''))
+        .filter((s) => s.length > 0)
+        .slice(0, 3)
+  )
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 4);
+
+  if (rawSlides.length === 1 && beat.motionHeadline && beat.motionHeadline.trim() !== rawSlides[0]) {
+    rawSlides.unshift(beat.motionHeadline.trim());
+  }
+  const slides = rawSlides.length > 0 ? rawSlides : [beat.motionHeadline?.trim() || 'Key shift'];
+  const segCount = slides.length;
+  const rawSeg = progress * segCount;
+  const segIdx = Math.min(segCount - 1, Math.floor(rawSeg));
+  const localT = rawSeg - segIdx;
+  const isLight = segIdx % 2 === 0;
+
+  const bg = isLight ? '#f4f3ef' : '#080c14';
+  const fg = isLight ? '#0f172a' : '#f8fafc';
+  const hairline = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(226, 232, 240, 0.12)';
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle architectural framing border + corner registration ticks (clean editorial craft)
+  ctx.save();
+  ctx.strokeStyle = hairline;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(28, 92, width - 56, height - 290);
+
+  const tick = 14;
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 2;
+  // Top-left & bottom-right minimal registration corners
+  ctx.beginPath();
+  ctx.moveTo(28, 92 + tick); ctx.lineTo(28, 92); ctx.lineTo(28 + tick, 92);
+  ctx.moveTo(width - 28 - tick, height - 198); ctx.lineTo(width - 28, height - 198); ctx.lineTo(width - 28, height - 198 - tick);
+  ctx.stroke();
+  ctx.restore();
+
+  // Soft curtain reveal between polarity shifts
+  if (localT < 0.18 && segIdx > 0) {
+    const wipe = easeOutCubic(localT / 0.18);
+    ctx.save();
+    ctx.fillStyle = isLight ? '#080c14' : '#f4f3ef';
+    ctx.fillRect(0, 0, width, height * (1 - wipe));
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(0, height * (1 - wipe) - 3, width, 3);
+    ctx.restore();
+  }
+
+  // Quiet chapter/label eyebrow
+  const eyebrow = (beat.motionMetric?.trim() || `SHIFT 0${segIdx + 1}`).toUpperCase().slice(0, 18);
+  ctx.save();
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  ctx.fillStyle = accentHex;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(eyebrow, width / 2, 134);
+  ctx.restore();
+
+  // Staggered kinetic word-by-word typography
+  const phrase = slides[segIdx];
+  const words = phrase.split(/\s+/).filter(Boolean);
+  const wordSize = phrase.length <= 16 ? 58 : phrase.length <= 28 ? 44 : 34;
+  ctx.save();
+  ctx.font = `800 ${wordSize}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const lines = wrapCanvasText(ctx, phrase, width - 104, 3);
+  const lineH = wordSize * 1.12;
+  const centerY = height * 0.43;
+
+  lines.forEach((ln, li) => {
+    const stagger = Math.max(0, Math.min(1, (localT - li * 0.08) / 0.28));
+    const eased = easeOutCubic(stagger);
+    const ly = centerY + (li - (lines.length - 1) / 2) * lineH + (1 - eased) * 26;
+    ctx.globalAlpha = eased;
+    ctx.fillStyle = li === lines.length - 1 && words.length >= 2 ? accentHex : fg;
+    ctx.fillText(ln, width / 2, ly, width - 100);
+  });
+  ctx.restore();
+
+  // Thin proportional timeline bar at base of stage
+  ctx.save();
+  const barW = 140;
+  const bx = (width - barW) / 2;
+  const by = height * 0.63;
+  ctx.fillStyle = hairline;
+  drawRoundedRect(ctx, bx, by, barW, 3, 2);
+  ctx.fill();
+  const segW = barW / segCount;
+  ctx.fillStyle = accentHex;
+  drawRoundedRect(ctx, bx + segIdx * segW, by, segW * Math.min(1, localT * 1.15), 3, 2);
+  ctx.fill();
+  ctx.restore();
+
+  if (isLight) {
+    drawSubtleGrain(ctx, width, height, 0.07);
+  }
+}
+
+function drawSplitCompareVisual(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: Beat,
+  progress: number,
+): void {
+  const accent = MOTION_ACCENT_HEX[beat.motionAccent ?? 'indigo'] ?? MOTION_ACCENT_HEX.indigo;
+  const winColor = beat.lookVariant === 'editorial' ? '#e11d48' : accent.primary;
+
+  // Original architectural contrast stage (Before vs After / Myth vs Reality)
+  const bg = ctx.createLinearGradient(0, 0, width, height);
+  bg.addColorStop(0, '#090d14');
+  bg.addColorStop(1, '#06080d');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+  drawSubtleGrid(ctx, width, height, 'rgba(148, 163, 184, 0.055)');
+
+  const headIn = easeOutCubic(Math.min(1, progress / 0.24));
+  ctx.save();
+  ctx.globalAlpha = headIn;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 28px "Plus Jakarta Sans", sans-serif';
+  const headLines = wrapCanvasText(ctx, beat.motionHeadline || 'Two Ways to See It', width - 72, 2);
+  headLines.forEach((ln, i) => {
+    ctx.fillText(ln, width / 2, 168 + i * 34 - (1 - headIn) * 14);
+  });
+  ctx.restore();
+
+  // Pull genuine story contrast terms directly from the beat data
+  const p0 = (beat.motionPoints?.[0] || '').split('|').map((s) => s.trim());
+  const p1 = (beat.motionPoints?.[1] || '').split('|').map((s) => s.trim());
+
+  const leftTag = (beat.uiTitle?.trim() || p0[0] || 'BEFORE').toUpperCase().slice(0, 14);
+  const leftMain = beat.uiActionLabel?.trim() || p0[1] || 'Old approach';
+  const leftSub = beat.uiDoneLabel?.trim() || p0[2] || '';
+
+  const rightTag = (beat.paperTitle?.trim() || p1[0] || 'AFTER').toUpperCase().slice(0, 14);
+  const rightMain = beat.paperTotal?.trim() || p1[1] || 'New approach';
+  const rightSub = beat.paperSubtitle?.trim() || p1[2] || '';
+
+  // Top & Bottom stacked architectural cards — WAY more readable than cramped columns on 9:16 mobile!
+  const cardW = width - 72;
+  const cardX = 36;
+  const cardH = 152;
+  const topY = 260;
+  const botY = 468;
+
+  const topEnter = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.06) / 0.28)));
+  const botEnter = easeOutBack(Math.max(0, Math.min(1, (progress - 0.28) / 0.3)));
+  const dimTop = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.34) / 0.28)));
+
+  // Top card (muted "Before / Myth / Slow Way")
+  ctx.save();
+  ctx.translate(0, (1 - topEnter) * 20);
+  ctx.globalAlpha = topEnter * (1 - dimTop * 0.42);
+  drawRoundedRect(ctx, cardX, topY, cardW, cardH, 16);
+  ctx.fillStyle = '#11161f';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(leftTag, cardX + 24, topY + 22);
+
+  ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#cbd5e1';
+  const topLines = wrapCanvasText(ctx, leftMain, cardW - 48, 2);
+  topLines.forEach((ln, i) => ctx.fillText(ln, cardX + 24, topY + 52 + i * 33));
+
+  // Animated muted strikethrough cue once the winning card enters
+  if (dimTop > 0.1 && topLines.length > 0) {
+    const sw = Math.min(cardW - 48, ctx.measureText(topLines[0]).width);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cardX + 24, topY + 66);
+    ctx.lineTo(cardX + 24 + sw * dimTop, topY + 66);
+    ctx.stroke();
+  }
+  if (leftSub) {
+    ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(leftSub.slice(0, 44), cardX + 24, topY + 116);
+  }
+  ctx.restore();
+
+  // Animated transition chevron connector between the two story states
+  const arrowT = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.22) / 0.2)));
+  ctx.save();
+  ctx.globalAlpha = arrowT;
+  ctx.strokeStyle = winColor;
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const ay = topY + cardH + 28;
+  ctx.beginPath();
+  ctx.moveTo(width / 2 - 10, ay - 6);
+  ctx.lineTo(width / 2, ay + 5);
+  ctx.lineTo(width / 2 + 10, ay - 6);
+  ctx.stroke();
+  ctx.restore();
+
+  // Bottom card (illuminated winning insight / "After / Reality")
+  ctx.save();
+  ctx.translate(width / 2, botY + cardH / 2);
+  const s = 0.94 + botEnter * 0.06;
+  ctx.scale(s, s);
+  ctx.globalAlpha = Math.min(1, botEnter * 1.1);
+
+  ctx.shadowColor = `${winColor}55`;
+  ctx.shadowBlur = 34;
+  drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 16);
+  ctx.fillStyle = '#141c2b';
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.strokeStyle = winColor;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Subtle top highlight stripe inside winning card
+  ctx.fillStyle = winColor;
+  drawRoundedRect(ctx, -cardW / 2 + 24, -cardH / 2 + 20, 32, 3, 2);
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  ctx.fillStyle = winColor;
+  ctx.fillText(rightTag, -cardW / 2 + 66, -cardH / 2 + 15);
+
+  ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#ffffff';
+  const botLines = wrapCanvasText(ctx, rightMain, cardW - 48, 2);
+  botLines.forEach((ln, i) => ctx.fillText(ln, -cardW / 2 + 24, -cardH / 2 + 48 + i * 35));
+
+  if (rightSub) {
+    ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(rightSub.slice(0, 44), -cardW / 2 + 24, -cardH / 2 + 114);
+  }
+  ctx.restore();
+
+  drawSubtleGrain(ctx, width, height, 0.14);
+}
+
+function drawOrbitOutroVisual(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: Beat,
+  progress: number,
+): void {
+  const accent = MOTION_ACCENT_HEX[beat.motionAccent ?? 'indigo'] ?? MOTION_ACCENT_HEX.indigo;
+  const glowHex = beat.lookVariant === 'editorial' ? '#fb7185' : accent.primary;
+
+  // Original cinematic aperture close (no copied wireframe globe logo)
+  const bg = ctx.createLinearGradient(0, 0, 0, height);
+  bg.addColorStop(0, '#070a10');
+  bg.addColorStop(0.55, '#0c1220');
+  bg.addColorStop(1, '#05070b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  const cx = width / 2;
+  const cy = height * 0.42;
+
+  // Smooth breathing horizon rings radiating from the closing takeaway
+  ctx.save();
+  for (let i = 0; i < 4; i++) {
+    const wave = ((progress * 0.85 + i * 0.25) % 1);
+    const radius = 56 + wave * 250;
+    ctx.strokeStyle = glowHex;
+    ctx.globalAlpha = (1 - wave) * 0.26;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Soft center radiance
+  const rad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 240);
+  rad.addColorStop(0, `${glowHex}33`);
+  rad.addColorStop(0.6, `${glowHex}0d`);
+  rad.addColorStop(1, 'rgba(7, 10, 16, 0)');
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+
+  // Eyebrow cue (e.g. YOUR TAKE? / PART 2?)
+  const eyebrow = (beat.motionMetric?.trim() || 'YOUR TAKE').toUpperCase().slice(0, 22);
+  const headIn = easeOutCubic(Math.min(1, progress / 0.26));
+  ctx.save();
+  ctx.globalAlpha = headIn;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.fillStyle = glowHex;
+  ctx.fillText(eyebrow, cx, cy - 82 - (1 - headIn) * 10);
+
+  // Story-specific closing statement
+  const mainLine = (beat.motionHeadline?.trim() || beat.narration.split(/[.!?]/)[0] || 'Keep building.').slice(0, 38);
+  ctx.font = '800 40px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#ffffff';
+  const lines = wrapCanvasText(ctx, mainLine, width - 82, 2);
+  lines.forEach((ln, i) => {
+    const ly = cy - 18 + i * 48 - (1 - headIn) * 14;
+    ctx.fillText(ln, cx, ly, width - 78);
+  });
+
+  // Clean horizontal divider growing from center
+  const divW = 84 * easeOutCubic(Math.max(0, Math.min(1, (progress - 0.22) / 0.28)));
+  ctx.fillStyle = glowHex;
+  drawRoundedRect(ctx, cx - divW / 2, cy + 56, divW, 3, 2);
+  ctx.fill();
+
+  // Subtle closing rotating prompt (only from beat.motionPoints if provided, else crisp prompt)
+  const prompts = (beat.motionPoints && beat.motionPoints.length > 0
+    ? beat.motionPoints
+    : ['Drop your take below']
+  )
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const pIdx = Math.min(prompts.length - 1, Math.floor(progress * prompts.length));
+  const pLocal = (progress * prompts.length) % 1;
+  ctx.globalAlpha = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.28) / 0.25))) * (0.65 + 0.35 * Math.sin(pLocal * Math.PI));
+  ctx.font = '600 19px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillText(prompts[pIdx].slice(0, 32), cx, cy + 92, width - 82);
+  ctx.restore();
+
+  drawSubtleGrain(ctx, width, height, 0.14);
+}
+
 function drawMotionGraphicsVisual(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -1044,6 +1589,22 @@ function drawMotionGraphicsVisual(
   }
   if (preset === 'chapter-card') {
     drawChapterCardVisual(ctx, width, height, beat, progress);
+    return;
+  }
+  if (preset === 'code-wall') {
+    drawCodeWallVisual(ctx, width, height, beat, progress);
+    return;
+  }
+  if (preset === 'type-flip') {
+    drawTypeFlipVisual(ctx, width, height, beat, progress);
+    return;
+  }
+  if (preset === 'split-compare') {
+    drawSplitCompareVisual(ctx, width, height, beat, progress);
+    return;
+  }
+  if (preset === 'orbit-outro') {
+    drawOrbitOutroVisual(ctx, width, height, beat, progress);
     return;
   }
 
@@ -1567,6 +2128,7 @@ export function renderFrameToCanvas(
   prevBeat?: Beat | null,
   localElapsedSec?: number,
   watermarkText: string = 'mukty_codes',
+  captionProgressOverride?: number,
 ): void {
   const scaleX = width / LOGICAL_WIDTH;
   const scaleY = height / LOGICAL_HEIGHT;
@@ -1694,7 +2256,11 @@ export function renderFrameToCanvas(
 
   // Fast 2–3 word kinetic captions ('pop') or clean full-line pill ('box')
   if (captionStyle !== 'none') {
-    const info = getCaptionChunkInfo(beat.narration, progress, captionStyle === 'pop' ? 3 : 4);
+    const captionProgress =
+      typeof captionProgressOverride === 'number' && Number.isFinite(captionProgressOverride)
+        ? Math.max(0, Math.min(1, captionProgressOverride))
+        : progress;
+    const info = getCaptionChunkInfo(beat.narration, captionProgress, captionStyle === 'pop' ? 3 : 4);
     if (info && info.words.length > 0) {
       ctx.save();
       const baseY = lHeight - 208;
@@ -1738,7 +2304,7 @@ export function renderFrameToCanvas(
         const wordWidths = info.words.map((w) => ctx.measureText(w).width);
         const totalW = wordWidths.reduce((s, w) => s + w, 0) + spaceW * (info.words.length - 1);
 
-        // Translucent dark backing pill (matches @solven.digital clean readability)
+        // Translucent dark backing pill for crisp caption readability
         const pillW = Math.min(lWidth - 40, totalW + 38);
         const pillH = fontSize + 24;
         drawRoundedRect(ctx, -pillW / 2, -pillH / 2, pillW, pillH, 12);

@@ -331,7 +331,11 @@ class StudioAudioEngine {
     }
   }
 
-  public speakText(text: string, rate = 1.05): void {
+  public speakText(
+    text: string,
+    rate = 1.05,
+    onBoundary?: (progress: number) => void,
+  ): void {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const clean = text.trim();
@@ -339,6 +343,17 @@ class StudioAudioEngine {
     const utterance = new SpeechSynthesisUtterance(clean);
     utterance.rate = Math.max(0.7, Math.min(1.5, rate));
     utterance.pitch = 1.0;
+    if (onBoundary) {
+      utterance.onboundary = (event) => {
+        if (typeof event.charIndex === 'number' && clean.length > 0) {
+          const ratio = Math.max(0, Math.min(1, event.charIndex / clean.length));
+          onBoundary(ratio);
+        }
+      };
+      utterance.onend = () => {
+        onBoundary(1);
+      };
+    }
     window.speechSynthesis.speak(utterance);
   }
 
