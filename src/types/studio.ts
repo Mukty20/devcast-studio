@@ -5,7 +5,10 @@ export type MotionPreset =
   | 'stat-counter'
   | 'step-flow'
   | 'node-network'
-  | 'audio-pulse';
+  | 'audio-pulse'
+  | 'receipt-card'
+  | 'ui-popup'
+  | 'chapter-card';
 
 export type MotionAccent = 'indigo' | 'emerald' | 'amber' | 'rose' | 'cyan';
 
@@ -57,6 +60,10 @@ export type GeminiVoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 export interface HookOption {
   tag: string;
   text: string;
+  score?: number;
+  formula?: string;
+  reason?: string;
+  openLoop?: string;
 }
 
 export interface Beat {
@@ -78,6 +85,19 @@ export interface Beat {
   motionMetric?: string;
   motionPoints?: string[];
   motionAccent?: MotionAccent;
+  lookVariant?: 'editorial' | 'kinetic-dev';
+  isColdOpen?: boolean;
+  highlightWord?: string;
+  paperTitle?: string;
+  paperSubtitle?: string;
+  paperTotal?: string;
+  paperCircled?: boolean;
+  uiTitle?: string;
+  uiActionLabel?: string;
+  uiDoneLabel?: string;
+  chapterNumber?: string;
+  focusSlot?: number;
+  focusTotal?: number;
 }
 
 export interface MusicTrack {

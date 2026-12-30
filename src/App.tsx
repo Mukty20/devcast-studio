@@ -63,6 +63,7 @@ import {
   TRANSITION_OPTIONS,
   autoPairTransitionsAndSfx,
   buildFluxImageUrl,
+  extractHighlightWord,
   generateProjectFromPrompt,
   generateProjectFromScript,
   generatePublishMetadata,
@@ -1003,14 +1004,29 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function handleApplyHook(hookText: string) {
+  function handleApplyHook(hookText: string, openScenes = true) {
+    const firstBeatId = project.beats[0]?.id;
+    const highlight = extractHighlightWord(hookText);
     setProject((prev) => {
       const updated = prev.beats.map((b, idx) =>
-        idx === 0 ? { ...b, narration: hookText } : b,
+        idx === 0
+          ? {
+              ...b,
+              narration: hookText,
+              isColdOpen: true,
+              highlightWord: highlight,
+              motionHeadline: b.motionHeadline || 'BEFORE YOU SCROLL',
+            }
+          : b,
       );
       return { ...prev, beats: updated };
     });
-    goToStep('scenes');
+    if (firstBeatId) {
+      focusBeatInPreview(firstBeatId);
+    }
+    if (openScenes) {
+      goToStep('scenes');
+    }
   }
 
   function focusBeatInPreview(beatId: string) {
@@ -2036,35 +2052,94 @@ export default function App() {
                 </div>
               </section>
 
-              {/* Generated 3 Hook Angles */}
+              {/* Scored Opening Hook Switcher */}
               <section className="space-y-3">
-                <h2 className="text-sm font-semibold text-[#e2e8f0]">
-                  Opening Hooks (First 3 Seconds)
-                </h2>
-                <div className="grid grid-cols-1 gap-3">
-                  {project.hooks.map((hook, idx) => (
-                    <div
-                      key={`${hook.tag}-${idx}`}
-                      className="rounded-xl border border-[#232c3b] bg-[#11161f] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4"
-                    >
-                      <div className="space-y-1 min-w-0 flex-1">
-                        <div className="text-xs font-medium text-[#3b82f6]">
-                          {hook.tag}
-                        </div>
-                        <p className="text-sm font-medium text-[#f1f5f9]">
-                          &ldquo;{hook.text}&rdquo;
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleApplyHook(hook.text)}
-                        className="w-full sm:w-auto min-h-[42px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#313d50] bg-[#171e2a] px-3 py-2 text-xs font-medium text-[#e2e8f0] hover:bg-[#1e2736] whitespace-nowrap shrink-0 cursor-pointer"
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[#e2e8f0]">
+                    Opening Hooks (First 3 Seconds)
+                  </h2>
+                  <span className="text-xs text-[#64748b]">
+                    Click any hook to swap Scene 1 live
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5">
+                  {project.hooks.map((hook, idx) => {
+                    const isActive =
+                      project.beats[0]?.narration.trim() === hook.text.trim();
+                    const formulaLabel = hook.formula || hook.tag;
+                    return (
+                      <div
+                        key={`${hook.tag}-${idx}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleApplyHook(hook.text, false)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleApplyHook(hook.text, false);
+                          }
+                        }}
+                        className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 transition-colors cursor-pointer ${
+                          isActive
+                            ? 'border-[#3b82f6] bg-[#171e2a]'
+                            : 'border-[#232c3b] bg-[#11161f] hover:border-[#313d50]'
+                        }`}
                       >
-                        Use in Scene 1
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                            {typeof hook.score === 'number' && (
+                              <span
+                                className={`font-mono font-semibold ${
+                                  isActive ? 'text-[#60a5fa]' : 'text-[#e2e8f0]'
+                                }`}
+                              >
+                                {hook.score}
+                              </span>
+                            )}
+                            {typeof hook.score === 'number' && (
+                              <span className="text-[#475569]">·</span>
+                            )}
+                            <span className="font-medium text-[#3b82f6]">
+                              {formulaLabel}
+                            </span>
+                            {isActive && (
+                              <>
+                                <span className="text-[#475569]">·</span>
+                                <span className="text-[#93c5fd] font-medium">
+                                  Active in Scene 1
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <p className="text-sm font-medium text-[#f1f5f9]">
+                            &ldquo;{hook.text}&rdquo;
+                          </p>
+                          {(hook.reason || hook.openLoop) && (
+                            <p className="text-xs text-[#94a3b8]">
+                              {hook.reason}
+                              {hook.reason && hook.openLoop ? ' · ' : ''}
+                              {hook.openLoop ? `Loop: ${hook.openLoop}` : ''}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleApplyHook(hook.text, true);
+                          }}
+                          className={`w-full sm:w-auto min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                            isActive
+                              ? 'border-[#3b82f6] bg-[#3b82f6] text-white hover:bg-[#2563eb]'
+                              : 'border-[#313d50] bg-[#171e2a] text-[#e2e8f0] hover:bg-[#1e2736]'
+                          }`}
+                        >
+                          {isActive ? 'Edit Scene 1' : 'Use in Scene 1'}
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             </div>
@@ -2372,6 +2447,82 @@ export default function App() {
                       )}
                     </div>
 
+                    {/* Visual Look & Cold Open Controls */}
+                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#232c3b] bg-[#0a0e14]/70 px-3 py-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-[#64748b]">Look</span>
+                        <div className="flex items-center rounded-md border border-[#232c3b] bg-[#11161f] p-0.5">
+                          {([
+                            { id: 'editorial', label: 'Editorial' },
+                            { id: 'kinetic-dev', label: 'Kinetic Dev' },
+                          ] as const).map((lk) => {
+                            const activeLook = (beat.lookVariant ?? 'kinetic-dev') === lk.id;
+                            return (
+                              <button
+                                key={lk.id}
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateBeat(beat.id, { lookVariant: lk.id })
+                                }
+                                className={`px-2 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                                  activeLook
+                                    ? 'bg-[#3b82f6] text-white'
+                                    : 'text-[#94a3b8] hover:text-[#e2e8f0]'
+                                }`}
+                              >
+                                {lk.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {beat.visualType !== 'motion' && (
+                        <>
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#cbd5e1] cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(beat.isColdOpen)}
+                              onChange={(e) =>
+                                handleUpdateBeat(beat.id, {
+                                  isColdOpen: e.target.checked,
+                                  highlightWord:
+                                    e.target.checked && !beat.highlightWord
+                                      ? extractHighlightWord(beat.narration)
+                                      : beat.highlightWord,
+                                })
+                              }
+                              className="accent-[#3b82f6] rounded cursor-pointer"
+                            />
+                            Cold open hook overlay
+                          </label>
+
+                          {beat.isColdOpen && (
+                            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
+                              <input
+                                type="text"
+                                value={beat.motionHeadline ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, { motionHeadline: e.target.value })
+                                }
+                                placeholder="Setup line (e.g. BEFORE YOU SCROLL)"
+                                className="flex-1 min-w-[140px] rounded-md border border-[#232c3b] bg-[#11161f] px-2 py-1 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={beat.highlightWord ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, { highlightWord: e.target.value })
+                                }
+                                placeholder="Hero stat/word"
+                                className="w-32 rounded-md border border-[#232c3b] bg-[#11161f] px-2 py-1 text-xs font-mono text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                              />
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
                     {beat.visualType === 'ai' ? (
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
                         <div className="sm:col-span-9 space-y-2.5 min-w-0">
@@ -2538,7 +2689,7 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                           {MOTION_PRESET_OPTIONS.map((preset) => {
                             const active = (beat.motionPreset ?? 'kinetic-title') === preset.id;
                             return (
@@ -2546,7 +2697,36 @@ export default function App() {
                                 key={preset.id}
                                 type="button"
                                 onClick={() =>
-                                  handleUpdateBeat(beat.id, { motionPreset: preset.id })
+                                  handleUpdateBeat(beat.id, {
+                                    motionPreset: preset.id,
+                                    ...(preset.id === 'receipt-card'
+                                      ? {
+                                          lookVariant: 'editorial',
+                                          paperCircled: beat.paperCircled ?? true,
+                                          paperTitle: beat.paperTitle || 'WORKFLOW PROOF',
+                                          paperSubtitle: beat.paperSubtitle || 'COMPARE',
+                                          paperTotal: beat.paperTotal || '3X FASTER',
+                                          motionPoints:
+                                            beat.motionPoints && beat.motionPoints.length > 0
+                                              ? beat.motionPoints
+                                              : ['Old way | 3 hrs', 'New system | 40 min', 'Revisions | Zero'],
+                                        }
+                                      : {}),
+                                    ...(preset.id === 'ui-popup'
+                                      ? {
+                                          uiTitle: beat.uiTitle || 'EXPORT_READY.MP4',
+                                          uiActionLabel: beat.uiActionLabel || 'Send sample',
+                                          uiDoneLabel: beat.uiDoneLabel || 'Sent ✓',
+                                        }
+                                      : {}),
+                                    ...(preset.id === 'chapter-card'
+                                      ? {
+                                          chapterNumber: beat.chapterNumber || '01',
+                                          focusTotal: beat.focusTotal ?? 3,
+                                          focusSlot: beat.focusSlot ?? 3,
+                                        }
+                                      : {}),
+                                  })
                                 }
                                 title={preset.desc}
                                 className={`min-h-[36px] rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
@@ -2570,7 +2750,7 @@ export default function App() {
                               onChange={(e) =>
                                 handleUpdateBeat(beat.id, { motionHeadline: e.target.value })
                               }
-                              placeholder="e.g. Why Speed Wins"
+                              placeholder="e.g. Same hours."
                               className="w-full min-h-[38px] sm:min-h-0 rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-sm sm:text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
                             />
                           </label>
@@ -2578,7 +2758,7 @@ export default function App() {
                             <span className="block text-[11px] text-[#94a3b8]">
                               {(beat.motionPreset ?? 'kinetic-title') === 'stat-counter'
                                 ? 'Animated Stat'
-                                : 'Badge / Label'}
+                                : 'Label'}
                             </span>
                             <input
                               type="text"
@@ -2596,12 +2776,159 @@ export default function App() {
                           </label>
                         </div>
 
+                        {(beat.motionPreset ?? 'kinetic-title') === 'receipt-card' && (
+                          <div className="space-y-2.5 pt-1 border-t border-[#232c3b]/70">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Sheet Title</span>
+                                <input
+                                  type="text"
+                                  value={beat.paperTitle ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateBeat(beat.id, { paperTitle: e.target.value })
+                                  }
+                                  placeholder="WORKFLOW PROOF"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Sheet Tag</span>
+                                <input
+                                  type="text"
+                                  value={beat.paperSubtitle ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateBeat(beat.id, { paperSubtitle: e.target.value })
+                                  }
+                                  placeholder="COMPARE"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[11px] text-[#94a3b8]">Bold Total</span>
+                                <input
+                                  type="text"
+                                  value={beat.paperTotal ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateBeat(beat.id, { paperTotal: e.target.value })
+                                  }
+                                  placeholder="$1,420 or 3X FASTER"
+                                  className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs font-mono text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                                />
+                              </label>
+                            </div>
+                            <label className="inline-flex items-center gap-2 text-xs text-[#cbd5e1] cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={beat.paperCircled !== false}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, { paperCircled: e.target.checked })
+                                }
+                                className="accent-[#3b82f6] cursor-pointer"
+                              />
+                              Animate hand-drawn red circle around total
+                            </label>
+                          </div>
+                        )}
+
+                        {(beat.motionPreset ?? 'kinetic-title') === 'ui-popup' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-[#232c3b]/70">
+                            <label className="space-y-1">
+                              <span className="block text-[11px] text-[#94a3b8]">Popup Title</span>
+                              <input
+                                type="text"
+                                value={beat.uiTitle ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, { uiTitle: e.target.value })
+                                }
+                                placeholder="PROPOSAL_DRAFT.PDF"
+                                className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs font-mono text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="block text-[11px] text-[#94a3b8]">Button Label</span>
+                              <input
+                                type="text"
+                                value={beat.uiActionLabel ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, { uiActionLabel: e.target.value })
+                                }
+                                placeholder="Send sample"
+                                className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="block text-[11px] text-[#94a3b8]">Clicked State</span>
+                              <input
+                                type="text"
+                                value={beat.uiDoneLabel ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, { uiDoneLabel: e.target.value })
+                                }
+                                placeholder="Sent ✓"
+                                className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        {(beat.motionPreset ?? 'kinetic-title') === 'chapter-card' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-[#232c3b]/70">
+                            <label className="space-y-1">
+                              <span className="block text-[11px] text-[#94a3b8]">Chapter Number</span>
+                              <input
+                                type="text"
+                                value={beat.chapterNumber ?? ''}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, { chapterNumber: e.target.value })
+                                }
+                                placeholder="01"
+                                className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs font-mono text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="block text-[11px] text-[#94a3b8]">
+                                Bracket Count (0 = Chapter Card)
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={6}
+                                value={beat.focusTotal ?? 0}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, {
+                                    focusTotal: Math.max(0, Math.min(6, Number(e.target.value) || 0)),
+                                  })
+                                }
+                                className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs font-mono text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="block text-[11px] text-[#94a3b8]">Focused Slot</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={6}
+                                value={beat.focusSlot ?? 1}
+                                onChange={(e) =>
+                                  handleUpdateBeat(beat.id, {
+                                    focusSlot: Math.max(1, Math.min(6, Number(e.target.value) || 1)),
+                                  })
+                                }
+                                className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] px-2.5 py-1.5 text-xs font-mono text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
+                              />
+                            </label>
+                          </div>
+                        )}
+
                         {((beat.motionPreset ?? 'kinetic-title') === 'step-flow' ||
                           (beat.motionPreset ?? 'kinetic-title') === 'node-network' ||
-                          (beat.motionPreset ?? 'kinetic-title') === 'kinetic-title') && (
+                          (beat.motionPreset ?? 'kinetic-title') === 'kinetic-title' ||
+                          (beat.motionPreset ?? 'kinetic-title') === 'receipt-card') && (
                           <label className="block space-y-1">
                             <span className="block text-[11px] text-[#94a3b8]">
-                              Animated Points (one per line, up to 4)
+                              {(beat.motionPreset ?? 'kinetic-title') === 'receipt-card'
+                                ? 'Line Items (use "Label | Value", up to 4)'
+                                : 'Animated Points (one per line, up to 4)'}
                             </span>
                             <textarea
                               rows={3}
@@ -2613,13 +2940,17 @@ export default function App() {
                                     .slice(0, 4),
                                 })
                               }
-                              placeholder={'Capture attention\nShow the mechanism\nFinish with a payoff'}
+                              placeholder={
+                                (beat.motionPreset ?? 'kinetic-title') === 'receipt-card'
+                                  ? 'Old process | 3 hrs\nNew system | 40 min\nRevisions | Zero'
+                                  : 'Capture attention\nShow the mechanism\nFinish with a payoff'
+                              }
                               className="w-full rounded-lg border border-[#232c3b] bg-[#171e2a] p-2.5 text-sm sm:text-xs text-[#e2e8f0] focus:border-[#3b82f6] focus:outline-none"
                             />
                           </label>
                         )}
                         <p className="text-[11px] text-[#64748b]">
-                          Press <span className="text-[#cbd5e1]">Play Preview</span> on the right to see the animation live — renders crisply into 720p, 1080p, or 4K MP4.
+                          Tap the preview on the right to see the animation live — renders crisply into 720p, 1080p, or 4K MP4.
                         </p>
                       </div>
                     ) : (

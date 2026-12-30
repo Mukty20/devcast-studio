@@ -228,29 +228,58 @@ function drawCodeCardVisual(
   ctx.restore();
 }
 
-function getCaptionChunk(narration: string, progress: number): string {
-  const words = narration.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return '';
-  const chunks: string[] = [];
-  for (let i = 0; i < words.length; i += 4) {
-    chunks.push(words.slice(i, i + 4).join(' '));
-  }
-  if (chunks.length === 1) return chunks[0];
+interface CaptionChunkInfo {
+  words: string[];
+  activeWordIdx: number;
+  chunkProgress: number;
+}
 
-  // Weight each chunk by spoken length + punctuation pause so captions track real speech closely
-  const weights = chunks.map((chunk) => {
-    const cleanLen = chunk.replace(/\s+/g, '').length;
-    const pause = (chunk.match(/[.!?]/g)?.length ?? 0) * 6 + (chunk.match(/[,;:—–-]/g)?.length ?? 0) * 3;
-    return Math.max(4, cleanLen + pause);
+function getCaptionChunkInfo(narration: string, progress: number, wordsPerChunk = 3): CaptionChunkInfo | null {
+  const words = narration.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return null;
+
+  // Smart 2–3 word chunking: prefer 2 words when words are long, 3 when short/snappy
+  const chunks: string[][] = [];
+  let cursor = 0;
+  while (cursor < words.length) {
+    const remaining = words.length - cursor;
+    let take = Math.min(wordsPerChunk, remaining);
+    if (wordsPerChunk === 3 && remaining > 3) {
+      const twoLen = (words[cursor]?.length ?? 0) + (words[cursor + 1]?.length ?? 0);
+      const threeLen = twoLen + (words[cursor + 2]?.length ?? 0);
+      if (threeLen > 18 || /[.,!?—–-]$/.test(words[cursor + 1] ?? '')) {
+        take = 2;
+      }
+    }
+    if (remaining === 4 && take === 3) {
+      take = 2;
+    }
+    chunks.push(words.slice(cursor, cursor + take));
+    cursor += take;
+  }
+
+  const weights = chunks.map((chunkWords) => {
+    const joined = chunkWords.join(' ');
+    const cleanLen = joined.replace(/\s+/g, '').length;
+    const pause = (joined.match(/[.!?]/g)?.length ?? 0) * 5 + (joined.match(/[,;:—–-]/g)?.length ?? 0) * 2.5;
+    return Math.max(3, cleanLen + pause);
   });
   const totalWeight = weights.reduce((s, w) => s + w, 0) || 1;
   const target = Math.max(0, Math.min(0.9999, progress)) * totalWeight;
+
   let acc = 0;
   for (let i = 0; i < chunks.length; i++) {
-    acc += weights[i];
-    if (target <= acc) return chunks[i];
+    const w = weights[i];
+    if (target <= acc + w || i === chunks.length - 1) {
+      const chunkProgress = Math.max(0, Math.min(1, (target - acc) / Math.max(1, w)));
+      const chunkWords = chunks[i];
+      const activeWordIdx = Math.min(chunkWords.length - 1, Math.floor(chunkProgress * chunkWords.length));
+      return { words: chunkWords, activeWordIdx, chunkProgress };
+    }
+    acc += w;
   }
-  return chunks[chunks.length - 1];
+  const last = chunks[chunks.length - 1];
+  return { words: last, activeWordIdx: last.length - 1, chunkProgress: 1 };
 }
 
 function drawWrappedTextLines(
@@ -340,6 +369,661 @@ function wrapCanvasText(
   return lines;
 }
 
+let grainPatternCanvas: HTMLCanvasElement | null = null;
+function getGrainCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (grainPatternCanvas) return grainPatternCanvas;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const gctx = c.getContext('2d');
+  if (!gctx) return null;
+  const img = gctx.createImageData(128, 128);
+  let seed = 1337;
+  for (let i = 0; i < img.data.length; i += 4) {
+    seed = (seed * 16807) % 2147483647;
+    const v = (seed & 255);
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 18;
+  }
+  gctx.putImageData(img, 0, 0);
+  grainPatternCanvas = c;
+  return c;
+}
+
+function drawSubtleGrain(ctx: CanvasRenderingContext2D, width: number, height: number, alpha = 0.25): void {
+  const grain = getGrainCanvas();
+  if (!grain) return;
+  const pattern = ctx.createPattern(grain, 'repeat');
+  if (!pattern) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = pattern;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+}
+
+function drawHandDrawnEllipse(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  drawProgress: number,
+  strokeColor = '#dc2626',
+  lineWidth = 4.5,
+): void {
+  const t = Math.max(0, Math.min(1, drawProgress));
+  if (t <= 0.01) return;
+  ctx.save();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const totalAngle = Math.PI * 2.18 * t;
+  const steps = Math.max(12, Math.floor(54 * t));
+  for (let i = 0; i <= steps; i++) {
+    const a = -0.35 + (totalAngle * i) / steps;
+    const wobble = 1 + Math.sin(a * 3.1) * 0.035 + Math.cos(a * 2.2) * 0.025;
+    const x = cx + Math.cos(a) * rx * wobble;
+    const y = cy + Math.sin(a) * ry * (wobble * 0.98) - (i / steps) * 2.5;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCursorPointer(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale = 1,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, 30);
+  ctx.lineTo(8, 23);
+  ctx.lineTo(14, 34);
+  ctx.lineTo(19, 31);
+  ctx.lineTo(13, 20);
+  ctx.lineTo(23, 20);
+  ctx.closePath();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCornerBrackets(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  len: number,
+  color: string,
+  lineWidth = 4,
+): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'square';
+  ctx.beginPath();
+  // Top-left
+  ctx.moveTo(x, y + len);
+  ctx.lineTo(x, y);
+  ctx.lineTo(x + len, y);
+  // Top-right
+  ctx.moveTo(x + w - len, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + len);
+  // Bottom-right
+  ctx.moveTo(x + w, y + h - len);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x + w - len, y + h);
+  // Bottom-left
+  ctx.moveTo(x + len, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.lineTo(x, y + h - len);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawReceiptCardVisual(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: Beat,
+  progress: number,
+): void {
+  // Warm dark wooden/espresso editorial desk backdrop
+  const bg = ctx.createLinearGradient(0, 0, 0, height);
+  bg.addColorStop(0, '#1e1611');
+  bg.addColorStop(0.28, '#14100d');
+  bg.addColorStop(1, '#09090b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  const warmGlow = ctx.createRadialGradient(width * 0.5, 90, 20, width * 0.5, 160, 340);
+  warmGlow.addColorStop(0, 'rgba(251, 191, 36, 0.22)');
+  warmGlow.addColorStop(1, 'rgba(20, 16, 13, 0)');
+  ctx.fillStyle = warmGlow;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle paper stack behind the main sheet
+  const cardIn = easeOutCubic(Math.min(1, progress / 0.2));
+  const cardW = width - 64;
+  const cardH = 510;
+  const cardX = (width - cardW) / 2;
+  const cardY = 148 + (1 - cardIn) * 42;
+
+  ctx.save();
+  ctx.translate(width / 2, cardY + cardH / 2);
+  ctx.rotate(-0.028);
+  ctx.fillStyle = '#ddd7ca';
+  drawRoundedRect(ctx, -cardW / 2 - 4, -cardH / 2 + 8, cardW, cardH, 6);
+  ctx.fill();
+  ctx.restore();
+
+  // Main cream editorial paper sheet
+  ctx.save();
+  ctx.translate(width / 2, cardY + cardH / 2);
+  ctx.rotate(-0.006 * (1 - cardIn));
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = 34;
+  ctx.shadowOffsetY = 18;
+  ctx.fillStyle = '#f4f0e6';
+  drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 6);
+  ctx.fill();
+  ctx.restore();
+
+  const sx = cardX;
+  const sy = cardY;
+  drawSubtleGrain(ctx, width, height, 0.16);
+
+  // Header metadata row
+  const headerTop = (beat.paperTitle || 'SUMMARY SHEET').toUpperCase().slice(0, 22);
+  const headerSub = (beat.paperSubtitle || 'BREAKDOWN').toUpperCase().slice(0, 18);
+  ctx.save();
+  ctx.fillStyle = '#57534e';
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(headerTop, sx + 28, sy + 42);
+  ctx.textAlign = 'right';
+  ctx.fillText(headerSub, sx + cardW - 28, sy + 42);
+
+  // Hairline rule
+  ctx.strokeStyle = '#18181b';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(sx + 28, sy + 56);
+  ctx.lineTo(sx + cardW - 28, sy + 56);
+  ctx.stroke();
+
+  // Bold editorial headline
+  const mainTitle = (beat.motionHeadline || 'Same hours.').slice(0, 28);
+  ctx.fillStyle = '#18181b';
+  ctx.font = '800 40px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(mainTitle, sx + 28, sy + 112);
+
+  // Column kicker
+  ctx.fillStyle = '#78716c';
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  ctx.fillText('ITEM / PROOF', sx + 28, sy + 144);
+  ctx.textAlign = 'right';
+  ctx.fillText('VALUE', sx + cardW - 28, sy + 144);
+  ctx.strokeStyle = '#cfc8ba';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(sx + 28, sy + 154);
+  ctx.lineTo(sx + cardW - 28, sy + 154);
+  ctx.stroke();
+
+  // Line items (parse "Label | Value" or auto-tag)
+  const rawItems = (beat.motionPoints && beat.motionPoints.length > 0
+    ? beat.motionPoints
+    : ['Step 01 | Fast Draft', 'Step 02 | Smart Hook', 'Step 03 | Final Cut']
+  ).slice(0, 3);
+
+  rawItems.forEach((raw, idx) => {
+    const rowStart = 0.14 + idx * 0.13;
+    const rowT = easeOutCubic(Math.max(0, Math.min(1, (progress - rowStart) / 0.2)));
+    const rowY = sy + 196 + idx * 62;
+    const parts = raw.split('|').map((s) => s.trim());
+    const label = parts[0] || `Item ${idx + 1}`;
+    const val = parts[1] || `0${idx + 1}`;
+
+    ctx.save();
+    ctx.globalAlpha = rowT;
+    ctx.translate(0, (1 - rowT) * 14);
+    ctx.fillStyle = '#78716c';
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(idx + 1).padStart(2, '0'), sx + 28, rowY);
+
+    ctx.fillStyle = '#27272a';
+    ctx.font = '600 16px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(label.slice(0, 26), sx + 62, rowY);
+
+    ctx.fillStyle = '#18181b';
+    ctx.font = '800 22px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(val.slice(0, 12), sx + cardW - 28, rowY + 2);
+
+    ctx.strokeStyle = '#d6d0c4';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sx + 28, rowY + 22);
+    ctx.lineTo(sx + cardW - 28, rowY + 22);
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  // Total / hero metric row
+  const totalT = easeOutBack(Math.max(0, Math.min(1, (progress - 0.46) / 0.22)));
+  const totalStr = (beat.paperTotal || beat.motionMetric || '$450').slice(0, 12);
+  const totalY = sy + 432;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, (progress - 0.44) / 0.16));
+  ctx.fillStyle = '#57534e';
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('TOTAL IMPACT', sx + 28, totalY - 8);
+
+  const tx = sx + cardW - 36;
+  ctx.translate(tx, totalY);
+  const sc = 0.86 + totalT * 0.14;
+  ctx.scale(sc, sc);
+  ctx.fillStyle = '#dc2626';
+  ctx.font = '800 54px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(totalStr, 0, -4);
+  ctx.restore();
+
+  // Animated hand-drawn crimson marker ellipse around the total
+  if (beat.paperCircled !== false) {
+    const circleT = Math.max(0, Math.min(1, (progress - 0.56) / 0.34));
+    ctx.font = '800 54px "Plus Jakarta Sans", sans-serif';
+    const measuredW = Math.min(260, ctx.measureText(totalStr).width);
+    const circleCx = sx + cardW - 36 - measuredW / 2;
+    const circleCy = totalY - 4;
+    drawHandDrawnEllipse(ctx, circleCx, circleCy, measuredW / 2 + 28, 42, easeOutCubic(circleT), '#dc2626', 4.5);
+  }
+
+  // Bottom small print line
+  ctx.fillStyle = '#78716c';
+  ctx.font = '600 11px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('REAL PROOF  ·  SINGLE WORKFLOW', sx + cardW / 2, sy + cardH - 22);
+  ctx.restore();
+}
+
+function drawUiPopupVisual(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: Beat,
+  progress: number,
+): void {
+  const isEditorial = beat.lookVariant === 'editorial';
+  const accentColor = isEditorial ? '#dc2626' : '#3b82f6';
+  const accentSoft = isEditorial ? 'rgba(220, 38, 38, 0.2)' : 'rgba(59, 130, 246, 0.22)';
+
+  // Clean high-contrast backdrop with blueprint grid
+  const bg = ctx.createLinearGradient(0, 0, 0, height);
+  bg.addColorStop(0, '#070a10');
+  bg.addColorStop(0.55, '#0e1624');
+  bg.addColorStop(1, '#070a10');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.save();
+  const shift = (progress * 30) % 36;
+  ctx.translate(-shift, -shift * 0.5);
+  drawSubtleGrid(ctx, width + 72, height + 72, 'rgba(148, 163, 184, 0.09)');
+  ctx.restore();
+
+  const glow = ctx.createRadialGradient(width / 2, 390, 20, width / 2, 390, 300);
+  glow.addColorStop(0, accentSoft);
+  glow.addColorStop(1, 'rgba(7, 10, 16, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+
+  // Top context headline above card
+  const headIn = easeOutCubic(Math.min(1, progress / 0.22));
+  ctx.save();
+  ctx.globalAlpha = headIn;
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 32px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const topHead = wrapCanvasText(ctx, beat.motionHeadline || 'One click changes everything', width - 72, 2);
+  topHead.forEach((ln, idx) => {
+    ctx.fillText(ln, width / 2, 210 + idx * 38 - (1 - headIn) * 16);
+  });
+  ctx.restore();
+
+  // Floating UI popup card
+  const cardIn = easeOutBack(Math.max(0, Math.min(1, (progress - 0.06) / 0.24)));
+  const cardW = width - 72;
+  const cardH = 228;
+  const cardY = 330;
+
+  ctx.save();
+  ctx.translate(width / 2, cardY + cardH / 2);
+  const scale = 0.88 + cardIn * 0.12;
+  ctx.scale(scale, scale);
+
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 38;
+  ctx.shadowOffsetY = 18;
+  drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 20);
+  ctx.fillStyle = '#111827';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Card top row
+  const uiTag = (beat.motionMetric || 'ACTION').toUpperCase().slice(0, 18);
+  const uiTitle = (beat.uiTitle || 'SAMPLE_EDIT.MP4').slice(0, 28);
+  const clicked = progress >= 0.56;
+  const pressScale = progress >= 0.50 && progress < 0.60 ? 0.94 : 1;
+
+  // Mini thumbnail square on left
+  drawRoundedRect(ctx, -cardW / 2 + 24, -cardH / 2 + 28, 72, 72, 12);
+  const thumbGrad = ctx.createLinearGradient(-cardW / 2 + 24, -cardH / 2 + 28, -cardW / 2 + 96, -cardH / 2 + 100);
+  thumbGrad.addColorStop(0, accentColor);
+  thumbGrad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = thumbGrad;
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(-cardW / 2 + 53, -cardH / 2 + 52);
+  ctx.lineTo(-cardW / 2 + 53, -cardH / 2 + 76);
+  ctx.lineTo(-cardW / 2 + 73, -cardH / 2 + 64);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = clicked ? '#34d399' : '#94a3b8';
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(clicked ? 'STATUS · COMPLETE' : uiTag, -cardW / 2 + 112, -cardH / 2 + 46);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(uiTitle, -cardW / 2 + 112, -cardH / 2 + 78);
+
+  // Action button inside card
+  const btnX = -cardW / 2 + 24;
+  const btnY = cardH / 2 - 84;
+  const btnW = cardW - 48;
+  const btnH = 58;
+  const btnCx = btnX + btnW / 2;
+  const btnCy = btnY + btnH / 2;
+
+  ctx.save();
+  ctx.translate(btnCx, btnCy);
+  ctx.scale(pressScale, pressScale);
+  drawRoundedRect(ctx, -btnW / 2, -btnH / 2, btnW, btnH, 12);
+  ctx.fillStyle = clicked ? '#10b981' : accentColor;
+  ctx.fill();
+
+  const btnText = clicked
+    ? (beat.uiDoneLabel || 'Sent ✓').slice(0, 22)
+    : (beat.uiActionLabel || 'Send sample').slice(0, 22);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 21px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(btnText, 0, 0);
+  ctx.restore();
+
+  // Click ripple ring
+  if (progress >= 0.52 && progress <= 0.80) {
+    const ripT = (progress - 0.52) / 0.28;
+    ctx.save();
+    ctx.strokeStyle = clicked ? '#34d399' : '#60a5fa';
+    ctx.globalAlpha = Math.max(0, 1 - ripT);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(btnCx + 28, btnCy + 4, 14 + ripT * 46, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Animated cursor arrow gliding toward button center-right
+  const moveT = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.20) / 0.30)));
+  const startCurX = cardW / 2 - 20;
+  const startCurY = cardH / 2 + 54;
+  const targetCurX = btnCx + 26;
+  const targetCurY = btnCy + 4;
+  const curX = startCurX + (targetCurX - startCurX) * moveT;
+  const curY = startCurY + (targetCurY - startCurY) * moveT;
+  if (progress >= 0.16) {
+    drawCursorPointer(ctx, curX, curY, pressScale);
+  }
+  ctx.restore();
+
+  // Small sub-label below card
+  if (clicked) {
+    const toastT = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.60) / 0.2)));
+    ctx.save();
+    ctx.globalAlpha = toastT;
+    ctx.fillStyle = '#34d399';
+    ctx.font = '700 15px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('ACTION CONFIRMED', width / 2, 608 + (1 - toastT) * 12);
+    ctx.restore();
+  }
+}
+
+function drawChapterCardVisual(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: Beat,
+  progress: number,
+): void {
+  const isKinetic = beat.lookVariant === 'kinetic-dev';
+  const heroColor = isKinetic ? '#3b82f6' : '#ef4444';
+
+  // Stark film-grain editorial dark backdrop
+  const bg = ctx.createLinearGradient(0, 0, 0, height);
+  bg.addColorStop(0, '#0d0e11');
+  bg.addColorStop(0.5, '#13151a');
+  bg.addColorStop(1, '#08090b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  if (isKinetic) {
+    drawSubtleGrid(ctx, width, height, 'rgba(148, 163, 184, 0.09)');
+  }
+  drawSubtleGrain(ctx, width, height, 0.34);
+
+  const glow = ctx.createRadialGradient(width * 0.35, 340, 20, width * 0.35, 340, 310);
+  glow.addColorStop(0, isKinetic ? 'rgba(59, 130, 246, 0.22)' : 'rgba(239, 68, 68, 0.20)');
+  glow.addColorStop(1, 'rgba(8, 9, 11, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+
+  const focusTotal = Math.max(0, Math.min(7, Number(beat.focusTotal) || 0));
+  const focusSlot = Math.max(1, Math.min(focusTotal || 5, Number(beat.focusSlot) || 5));
+
+  // Mode A: Open-loop sequence row with animated corner bracket lock (e.g. "1 2 3 4 [5]")
+  if (focusTotal >= 3) {
+    const labelIn = easeOutCubic(Math.min(1, progress / 0.22));
+    ctx.save();
+    ctx.globalAlpha = labelIn;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '700 18px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText((beat.motionMetric || 'PAY ATTENTION TO THIS').toUpperCase().slice(0, 28), width / 2, 260);
+    ctx.restore();
+
+    const spacing = Math.min(78, (width - 110) / focusTotal);
+    const startX = width / 2 - ((focusTotal - 1) * spacing) / 2;
+    const rowY = 392;
+
+    for (let i = 1; i <= focusTotal; i++) {
+      const itemT = easeOutBack(Math.max(0, Math.min(1, (progress - i * 0.05) / 0.22)));
+      const x = startX + (i - 1) * spacing;
+      const isTarget = i === focusSlot;
+      ctx.save();
+      ctx.globalAlpha = itemT;
+      ctx.translate(x, rowY);
+      const bump = isTarget ? 1 + 0.14 * easeOutCubic(Math.max(0, Math.min(1, (progress - 0.36) / 0.25))) : 1;
+      ctx.scale(bump, bump);
+      ctx.fillStyle = isTarget ? heroColor : 'rgba(255, 255, 255, 0.78)';
+      ctx.font = isTarget ? '800 66px "Plus Jakarta Sans", sans-serif' : '700 50px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(i), 0, 0);
+      ctx.restore();
+    }
+
+    // Animated snapping focus bracket around the target slot
+    const lockT = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.34) / 0.26)));
+    if (lockT > 0.01) {
+      const targetX = startX + (focusSlot - 1) * spacing;
+      const pad = 26 * (1 - lockT);
+      const bw = 72 + pad * 2;
+      const bh = 90 + pad * 2;
+      ctx.save();
+      ctx.globalAlpha = lockT;
+      drawCornerBrackets(ctx, targetX - bw / 2, rowY - bh / 2, bw, bh, 18, heroColor, 4.5);
+      ctx.restore();
+    }
+
+    const subIn = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.42) / 0.25)));
+    ctx.save();
+    ctx.globalAlpha = subIn;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    const subLines = wrapCanvasText(ctx, beat.motionHeadline || 'The last one changes everything', width - 80, 2);
+    subLines.forEach((ln, idx) => {
+      ctx.fillText(ln, width / 2, 520 + idx * 30 + (1 - subIn) * 14);
+    });
+    ctx.restore();
+    return;
+  }
+
+  // Mode B: Bold numbered chapter card (e.g. "01 / MOTION GRAPHICS")
+  const numIn = easeOutBack(Math.min(1, progress / 0.24));
+  const titleIn = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.14) / 0.28)));
+  const chapterNum = (beat.chapterNumber || beat.motionMetric?.replace(/\D/g, '') || '01').padStart(2, '0').slice(0, 2);
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, progress / 0.16);
+  ctx.translate(64, 300);
+  const numScale = 0.86 + numIn * 0.14;
+  ctx.scale(numScale, numScale);
+  ctx.fillStyle = heroColor;
+  ctx.font = '800 92px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(chapterNum, 0, 0);
+  ctx.restore();
+
+  // Horizontal dividing rule animating out
+  const ruleW = (width - 128) * easeOutCubic(Math.max(0, Math.min(1, (progress - 0.10) / 0.28)));
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.fillRect(64, 326, ruleW, 2);
+
+  // Oversized uppercase chapter headline
+  ctx.save();
+  ctx.globalAlpha = titleIn;
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 50px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const chLines = wrapCanvasText(
+    ctx,
+    (beat.motionHeadline || 'THE BIG SHIFT').toUpperCase(),
+    width - 128,
+    3,
+  );
+  chLines.forEach((ln, idx) => {
+    ctx.fillText(ln, 64, 396 + idx * 58 + (1 - titleIn) * 20);
+  });
+  ctx.restore();
+
+  if (beat.motionPoints && beat.motionPoints.length > 0) {
+    const noteT = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.34) / 0.26)));
+    ctx.save();
+    ctx.globalAlpha = noteT;
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(beat.motionPoints[0].slice(0, 40), 64, 586 + (1 - noteT) * 12);
+    ctx.restore();
+  }
+}
+
+function drawColdOpenOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  beat: Beat,
+  progress: number,
+): void {
+  const hero = (beat.highlightWord || beat.motionMetric || '').trim();
+  const setup = (beat.motionHeadline || '').trim();
+  if (!hero && !setup) return;
+
+  const isKinetic = beat.lookVariant === 'kinetic-dev';
+  const accentColor = isKinetic ? '#3b82f6' : '#ef4444';
+  const glowColor = isKinetic ? 'rgba(59, 130, 246, 0.72)' : 'rgba(239, 68, 68, 0.78)';
+  const inT = easeOutBack(Math.min(1, progress / 0.26));
+
+  ctx.save();
+  ctx.translate(width / 2, 236);
+  const sc = 0.90 + inT * 0.10;
+  ctx.scale(sc, sc);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (setup) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(setup.toUpperCase().slice(0, 28), 0, -48);
+  }
+
+  if (hero) {
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 32;
+    ctx.fillStyle = accentColor;
+    ctx.font = hero.length <= 6 ? '900 84px "Plus Jakarta Sans", sans-serif' : '900 60px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(hero.toUpperCase().slice(0, 14), 0, 18);
+    // Crisp solid pass on top for maximum punch
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = isKinetic ? '#60a5fa' : '#ff4d4d';
+    ctx.fillText(hero.toUpperCase().slice(0, 14), 0, 18);
+  }
+  ctx.restore();
+}
+
 function drawMotionGraphicsVisual(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -349,6 +1033,20 @@ function drawMotionGraphicsVisual(
 ): void {
   const accent = MOTION_ACCENT_HEX[beat.motionAccent ?? 'indigo'] ?? MOTION_ACCENT_HEX.indigo;
   const preset = beat.motionPreset ?? 'kinetic-title';
+
+  if (preset === 'receipt-card') {
+    drawReceiptCardVisual(ctx, width, height, beat, progress);
+    return;
+  }
+  if (preset === 'ui-popup') {
+    drawUiPopupVisual(ctx, width, height, beat, progress);
+    return;
+  }
+  if (preset === 'chapter-card') {
+    drawChapterCardVisual(ctx, width, height, beat, progress);
+    return;
+  }
+
   const headline =
     beat.motionHeadline?.trim() ||
     beat.narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 6).join(' ') ||
@@ -380,6 +1078,7 @@ function drawMotionGraphicsVisual(
   ctx.translate(-gridShift * 0.5, -gridShift);
   drawSubtleGrid(ctx, width + 72, height + 72, 'rgba(148, 163, 184, 0.085)');
   ctx.restore();
+  drawSubtleGrain(ctx, width, height, 0.16);
 
   // Ambient moving radial spotlight
   const spotX = width * (0.5 + Math.sin(progress * Math.PI * 2) * 0.14);
@@ -963,10 +1662,15 @@ export function renderFrameToCanvas(
     drawBeatBackground(ctx, lWidth, lHeight, beat, progress, imageCache);
   }
 
+  // Cold-open dual-tone hook overlay on AI/code scenes marked isColdOpen
+  if (beat.isColdOpen && beat.visualType !== 'motion') {
+    drawColdOpenOverlay(ctx, lWidth, beat, progress);
+  }
+
   // Top progress bar (6px, Studio Cerulean #3b82f6)
   ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
   ctx.fillRect(0, 0, lWidth, 6);
-  ctx.fillStyle = '#3b82f6';
+  ctx.fillStyle = beat.lookVariant === 'editorial' && beat.isColdOpen ? '#ef4444' : '#3b82f6';
   ctx.fillRect(0, 0, Math.max(0, Math.min(1, totalProgress)) * lWidth, 6);
 
   // Customizable creator watermark pill (hidden when cleared)
@@ -988,46 +1692,74 @@ export function renderFrameToCanvas(
     ctx.restore();
   }
 
-  // Dynamic 4-word chunked captions at y = lHeight - 210
+  // Fast 2–3 word kinetic captions ('pop') or clean full-line pill ('box')
   if (captionStyle !== 'none') {
-    const chunk = getCaptionChunk(beat.narration, progress);
-    if (chunk) {
+    const info = getCaptionChunkInfo(beat.narration, progress, captionStyle === 'pop' ? 3 : 4);
+    if (info && info.words.length > 0) {
       ctx.save();
-      ctx.font = '800 32px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const lines = drawWrappedTextLines(ctx, chunk, lWidth - 72);
-      const baseY = lHeight - 210;
+      const baseY = lHeight - 208;
 
       if (captionStyle === 'box') {
-        const lineHeight = 42;
+        const text = info.words.join(' ');
+        ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const lines = drawWrappedTextLines(ctx, text, lWidth - 72);
+        const lineHeight = 40;
         const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width));
-        const boxW = Math.min(lWidth - 44, maxLineW + 38);
-        const boxH = lines.length * lineHeight + 22;
+        const boxW = Math.min(lWidth - 44, maxLineW + 36);
+        const boxH = lines.length * lineHeight + 20;
         const boxX = (lWidth - boxW) / 2;
         const boxY = baseY - boxH / 2;
 
         drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 12);
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.82)';
+        ctx.fillStyle = 'rgba(10, 14, 20, 0.84)';
         ctx.fill();
 
         ctx.fillStyle = '#ffffff';
         lines.forEach((line, i) => {
-          const ly = boxY + 11 + lineHeight * i + lineHeight / 2;
+          const ly = boxY + 10 + lineHeight * i + lineHeight / 2;
           ctx.fillText(line, lWidth / 2, ly);
         });
       } else {
-        const lineHeight = 40;
-        const startY = baseY - ((lines.length - 1) * lineHeight) / 2;
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 7;
-        ctx.strokeStyle = '#000000';
-        ctx.fillStyle = '#10b981';
+        // Upgraded fast 2–3 word kinetic captions with subtle dark pill & active-word pop
+        const popT = easeOutBack(Math.min(1, info.chunkProgress * 3.8));
+        const entryScale = 0.90 + popT * 0.10;
+        ctx.translate(lWidth / 2, baseY);
+        ctx.scale(entryScale, entryScale);
 
-        lines.forEach((line, i) => {
-          const ly = startY + i * lineHeight;
-          ctx.strokeText(line, lWidth / 2, ly);
-          ctx.fillText(line, lWidth / 2, ly);
+        const activeColor = beat.lookVariant === 'editorial' ? '#fb7185' : '#60a5fa';
+        const fontSize = info.words.join(' ').length > 16 ? 28 : 34;
+        ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+
+        const spaceW = ctx.measureText(' ').width + 2;
+        const wordWidths = info.words.map((w) => ctx.measureText(w).width);
+        const totalW = wordWidths.reduce((s, w) => s + w, 0) + spaceW * (info.words.length - 1);
+
+        // Translucent dark backing pill (matches @solven.digital clean readability)
+        const pillW = Math.min(lWidth - 40, totalW + 38);
+        const pillH = fontSize + 24;
+        drawRoundedRect(ctx, -pillW / 2, -pillH / 2, pillW, pillH, 12);
+        ctx.fillStyle = 'rgba(10, 14, 20, 0.78)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        let xCursor = -totalW / 2;
+        info.words.forEach((word, idx) => {
+          const isActive = idx === info.activeWordIdx;
+          const ww = wordWidths[idx];
+          ctx.save();
+          ctx.translate(xCursor + ww / 2, 0);
+          if (isActive) ctx.scale(1.06, 1.06);
+          ctx.fillStyle = isActive ? activeColor : '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.fillText(word, 0, 1);
+          ctx.restore();
+          xCursor += ww + spaceW;
         });
       }
       ctx.restore();

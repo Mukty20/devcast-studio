@@ -797,7 +797,7 @@ export function LiveViewport({
 
         <div className="flex items-center gap-1 rounded-lg border border-[#232c3b] bg-[#0a0e14] p-1 shrink-0">
           {([
-            { id: 'pop', label: 'Pop' },
+            { id: 'pop', label: 'Kinetic' },
             { id: 'box', label: 'Box' },
             { id: 'none', label: 'Off' },
           ] as const).map((styleOpt) => (

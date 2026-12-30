@@ -18,12 +18,114 @@ import type {
 } from '../types/studio';
 
 export const MOTION_PRESET_OPTIONS: Array<{ id: MotionPreset; label: string; desc: string }> = [
+  { id: 'receipt-card', label: 'Receipt Card', desc: 'Cream paper sheet & drawn red circle' },
+  { id: 'ui-popup', label: 'UI Popup Click', desc: 'Cursor glides, clicks & confirms action' },
+  { id: 'chapter-card', label: 'Chapter & Bracket', desc: 'Bold chapter # or [1 2 3 4 5] lock' },
   { id: 'kinetic-title', label: 'Kinetic Title', desc: 'Punchy animated headline & badge' },
   { id: 'stat-counter', label: 'Stat Counter', desc: 'Counting metric, ring arc & bars' },
   { id: 'step-flow', label: 'Step Flow', desc: 'Animated numbered timeline cards' },
   { id: 'node-network', label: 'Node Network', desc: 'Pulsing connected system map' },
   { id: 'audio-pulse', label: 'Audio Pulse', desc: 'Live reactive bars & pulse rings' },
 ];
+
+export function classifyTopicLook(text: string): 'editorial' | 'kinetic-dev' {
+  const lower = text.toLowerCase();
+  const devHits = (lower.match(/\b(code|typescript|javascript|python|api|sql|react|server|deploy|bug|database|git|algorithm|shader|terminal|json|framework|software|endpoint|cache|docker|cloud|app|ui|ux|css|html|node)\b/g) ?? []).length;
+  const editorialHits = (lower.match(/\b(money|client|price|business|story|freelance|income|sell|brand|mistake|career|life|history|truth|secret|lesson|market|profit|revenue|charge|viral|creator|audience)\b/g) ?? []).length;
+  return editorialHits >= devHits ? 'editorial' : 'kinetic-dev';
+}
+
+export function extractHighlightWord(text: string): string {
+  const money = text.match(/\$[\d,]+(?:\.\d+)?[kKmM]?|\b\d+(?:\.\d+)?[%xX]\b|\b\d+\s+in\s+\d+\b/);
+  if (money) return money[0].toUpperCase();
+  const num = text.match(/\b\d{2,}\b/);
+  if (num) return num[0];
+  const punchy = text
+    .replace(/[^\w\s?]/g, '')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !/^(this|that|with|from|your|about|here|just|they|them|have|been|will|into|what|when|most|more|than)$/i.test(w));
+  const pick = punchy[punchy.length - 1] || punchy[0] || 'WATCH';
+  return pick.toUpperCase().slice(0, 12);
+}
+
+export function scoreHookCandidate(text: string, formula = 'Curiosity Gap'): { score: number; reason: string } {
+  let score = 74;
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const reasons: string[] = [];
+
+  if (/\$\d|\d+%|\d+x\b|\b\d+\b/.test(text)) {
+    score += 9;
+    reasons.push('specific number');
+  }
+  if (/\?/.test(text) || /\b(why|secret|nobody|truth|never|stop|mistake|cooked|actually|instead)\b/i.test(text)) {
+    score += 6;
+    reasons.push('strong curiosity gap');
+  }
+  if (words.length >= 6 && words.length <= 14) {
+    score += 5;
+    reasons.push('fast 2–3s spoken length');
+  } else if (words.length > 18) {
+    score -= 4;
+  }
+  if (/\b(i |my |you |your )\b/i.test(text)) {
+    score += 4;
+    reasons.push('direct personal stakes');
+  }
+  if (formula.toLowerCase().includes('stat') || formula.toLowerCase().includes('contrarian')) {
+    score += 2;
+  }
+
+  return {
+    score: Math.max(68, Math.min(98, score)),
+    reason: reasons.length > 0 ? `Wins with ${reasons.slice(0, 2).join(' + ')}.` : 'Clear, direct opening hook.',
+  };
+}
+
+function tightenBeatPacing(beats: Beat[]): Beat[] {
+  const result: Beat[] = [];
+  for (let i = 0; i < beats.length; i++) {
+    const b = beats[i];
+    const words = b.narration.trim().split(/\s+/).filter(Boolean);
+    const shouldSplit =
+      i > 0 &&
+      i < beats.length - 1 &&
+      result.length < 16 &&
+      b.visualType === 'ai' &&
+      words.length >= 22 &&
+      b.duration >= 5.5;
+
+    if (!shouldSplit) {
+      result.push(b);
+      continue;
+    }
+
+    const sentences = b.narration.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
+    if (sentences.length >= 2) {
+      const mid = Math.ceil(sentences.length / 2);
+      const partA = sentences.slice(0, mid).join(' ');
+      const partB = sentences.slice(mid).join(' ');
+      const durA = Math.max(2.6, Math.round((b.duration * 0.5) * 10) / 10);
+      const durB = Math.max(2.6, Math.round((b.duration - durA) * 10) / 10);
+      result.push({ ...b, narration: partA, duration: durA });
+      result.push({
+        ...b,
+        id: `${b.id}-cut`,
+        narration: partB,
+        duration: durB,
+        visualType: 'motion',
+        motionPreset: i % 2 === 0 ? 'kinetic-title' : 'chapter-card',
+        motionHeadline: partB.split(/\s+/).slice(0, 4).join(' ').replace(/[.!?]+$/, ''),
+        motionMetric: `PART 0${(i % 4) + 1}`,
+        chapterNumber: String((i % 5) + 1).padStart(2, '0'),
+        transition: 'slide-up',
+        sfx: 'whoosh',
+      });
+    } else {
+      result.push(b);
+    }
+  }
+  return result.slice(0, 18);
+}
 
 export const MOTION_ACCENT_OPTIONS: Array<{ id: MotionAccent; label: string; swatch: string }> = [
   { id: 'indigo', label: 'Indigo', swatch: 'bg-indigo-400' },
@@ -149,46 +251,30 @@ export function autoPairTransitionsAndSfx(
     let transition: TransitionType = 'crossfade';
     let sfx: SfxType = 'whoosh';
 
-    if (preset === 'editorial') {
-      if (idx === 0) {
-        transition = 'zoom';
-        sfx = 'subdrop';
-      } else if (beat.visualType === 'code') {
-        transition = 'crossfade';
-        sfx = 'keystroke';
-      } else if (idx === beats.length - 1) {
-        transition = 'crossfade';
-        sfx = 'none';
-      } else {
-        transition = idx % 2 === 0 ? 'crossfade' : 'slide-up';
-        sfx = 'whoosh';
-      }
-    } else if (preset === 'dynamic') {
-      if (idx === 0) {
-        transition = 'zoom';
-        sfx = 'subdrop';
-      } else if (beat.visualType === 'code') {
-        transition = 'glitch';
-        sfx = 'keystroke';
-      } else if (idx === beats.length - 1) {
-        transition = 'flash';
-        sfx = 'subdrop';
-      } else {
-        transition = idx % 2 === 1 ? 'slide-left' : 'zoom';
-        sfx = transition === 'zoom' ? 'subdrop' : 'whoosh';
-      }
+    if (idx === 0 || beat.isColdOpen) {
+      transition = preset === 'tech' ? 'flash' : 'zoom';
+      sfx = 'subdrop';
+    } else if (beat.visualType === 'motion' && beat.motionPreset === 'ui-popup') {
+      transition = 'zoom';
+      sfx = 'keystroke';
+    } else if (beat.visualType === 'motion' && beat.motionPreset === 'receipt-card') {
+      transition = 'slide-up';
+      sfx = 'whoosh';
+    } else if (beat.visualType === 'motion' && beat.motionPreset === 'chapter-card') {
+      transition = 'flash';
+      sfx = 'subdrop';
+    } else if (beat.visualType === 'code') {
+      transition = preset === 'editorial' ? 'crossfade' : 'glitch';
+      sfx = 'keystroke';
+    } else if (idx === beats.length - 1) {
+      transition = preset === 'dynamic' ? 'flash' : 'crossfade';
+      sfx = preset === 'dynamic' ? 'subdrop' : 'whoosh';
+    } else if (preset === 'editorial') {
+      transition = idx % 2 === 0 ? 'crossfade' : 'slide-up';
+      sfx = 'whoosh';
     } else {
-      // tech
-      if (idx === 0) {
-        transition = 'flash';
-        sfx = 'subdrop';
-      } else if (beat.visualType === 'code') {
-        transition = 'glitch';
-        sfx = 'keystroke';
-      } else {
-        transition = idx % 2 === 1 ? 'slide-left' : 'zoom';
-        sfx = transition === 'zoom' ? 'subdrop' : 'whoosh';
-      }
+      transition = idx % 2 === 1 ? 'slide-left' : 'zoom';
+      sfx = transition === 'zoom' ? 'subdrop' : 'whoosh';
     }
 
     return { ...beat, transition, sfx };
@@ -448,10 +534,30 @@ interface RawAiBeat {
   motionMetric?: string;
   motionPoints?: string[];
   motionAccent?: string;
+  lookVariant?: string;
+  isColdOpen?: boolean;
+  highlightWord?: string;
+  paperTitle?: string;
+  paperSubtitle?: string;
+  paperTotal?: string;
+  paperCircled?: boolean;
+  uiTitle?: string;
+  uiActionLabel?: string;
+  uiDoneLabel?: string;
+  chapterNumber?: string;
+  focusSlot?: number;
+  focusTotal?: number;
 }
 
 interface RawAiPayload {
-  hooks?: Array<{ tag?: string; text?: string }>;
+  hooks?: Array<{
+    tag?: string;
+    formula?: string;
+    text?: string;
+    score?: number;
+    reason?: string;
+    openLoop?: string;
+  }>;
   beats?: RawAiBeat[];
   musicVibe?: string;
   audioRecommendation?: Partial<AudioRecommendation>;
@@ -488,6 +594,9 @@ const VALID_MOTION_PRESETS = new Set<MotionPreset>([
   'step-flow',
   'node-network',
   'audio-pulse',
+  'receipt-card',
+  'ui-popup',
+  'chapter-card',
 ]);
 
 const VALID_MOTION_ACCENTS = new Set<MotionAccent>(['indigo', 'emerald', 'amber', 'rose', 'cyan']);
@@ -622,27 +731,52 @@ function normalizeAiPayload(
   angle: ContentAngle,
   pollinationsKey?: string,
 ): Partial<StudioProject> {
+  const defaultFormulas = ['Stat Shock', 'Contrarian', 'Stakes', 'Open Loop'];
   const hooks: HookOption[] = Array.isArray(parsed.hooks)
     ? parsed.hooks
-        .slice(0, 3)
+        .slice(0, 4)
         .filter((h) => typeof h?.text === 'string' && h.text.trim().length > 0)
-        .map((h, i) => ({
-          tag: h.tag?.trim() || ['Builder Proof', 'Curiosity Gap', 'Fast Breakdown'][i] || 'Hook',
-          text: h.text!.trim(),
-        }))
+        .map((h, i) => {
+          const text = h.text!.trim();
+          const formula = h.formula?.trim() || h.tag?.trim() || defaultFormulas[i] || 'Hook';
+          const fallbackScore = scoreHookCandidate(text, formula);
+          const aiScore = Number(h.score);
+          return {
+            tag: h.tag?.trim() || formula,
+            formula,
+            text,
+            score: Number.isFinite(aiScore) && aiScore >= 50 && aiScore <= 100
+              ? Math.round(aiScore)
+              : fallbackScore.score,
+            reason: h.reason?.trim() || fallbackScore.reason,
+            openLoop: h.openLoop?.trim() || 'Watch till the end for the real takeaway.',
+          };
+        })
+        .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
     : [];
 
-  const beats: Beat[] = Array.isArray(parsed.beats)
-    ? parsed.beats.slice(0, 16).map((b, idx) => {
+  const combinedText = (parsed.beats ?? []).map((b) => b.narration || '').join(' ');
+  const defaultLook = classifyTopicLook(combinedText);
+
+  const rawBeats: Beat[] = Array.isArray(parsed.beats)
+    ? parsed.beats.slice(0, 18).map((b, idx) => {
         const prompt =
           b.prompt?.trim() ||
           'Editorial vertical 9:16 visual capturing the core subject with natural lighting and crisp composition';
         const visualType = normalizeVisualType(b.visualType);
         const transition = normalizeTransition(b.transition, visualType, idx);
         const narration = ensureSentencePunctuation(b.narration?.trim() || 'Watch closely how this unfolds.');
+        const lookVariant: 'editorial' | 'kinetic-dev' =
+          b.lookVariant === 'editorial' || b.lookVariant === 'kinetic-dev'
+            ? b.lookVariant
+            : defaultLook;
+        const isColdOpen = Boolean(b.isColdOpen) || idx === 0;
+        const motionPreset = normalizeMotionPreset(b.motionPreset);
+        const highlightWord = b.highlightWord?.trim() || (isColdOpen ? extractHighlightWord(narration) : undefined);
+
         return {
           id: `beat-${Date.now()}-${idx}`,
-          duration: Math.max(2, Math.min(14, Number(b.duration) || 5)),
+          duration: Math.max(2.2, Math.min(14, Number(b.duration) || (idx === 0 ? 3.5 : 4.2))),
           narration,
           visualType,
           visualReason:
@@ -665,22 +799,36 @@ function normalizeAiPayload(
             visualType === 'ai'
               ? buildFluxImageUrl(prompt, 100 + idx * 17, pollinationsKey)
               : undefined,
-          motionPreset: normalizeMotionPreset(b.motionPreset),
+          lookVariant,
+          isColdOpen,
+          highlightWord,
+          motionPreset,
           motionHeadline:
             b.motionHeadline?.trim() ||
             narration.split(/[.!?]/)[0]?.split(/\s+/).slice(0, 5).join(' ') ||
             'Key Takeaway',
           motionMetric: b.motionMetric?.trim() || undefined,
-          motionAccent: normalizeMotionAccent(b.motionAccent),
+          motionAccent: normalizeMotionAccent(b.motionAccent || (lookVariant === 'editorial' ? 'rose' : 'indigo')),
           motionPoints: Array.isArray(b.motionPoints)
             ? b.motionPoints
                 .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
                 .slice(0, 4)
             : undefined,
+          paperTitle: b.paperTitle?.trim() || undefined,
+          paperSubtitle: b.paperSubtitle?.trim() || undefined,
+          paperTotal: b.paperTotal?.trim() || undefined,
+          paperCircled: typeof b.paperCircled === 'boolean' ? b.paperCircled : motionPreset === 'receipt-card',
+          uiTitle: b.uiTitle?.trim() || undefined,
+          uiActionLabel: b.uiActionLabel?.trim() || undefined,
+          uiDoneLabel: b.uiDoneLabel?.trim() || undefined,
+          chapterNumber: b.chapterNumber?.trim() || undefined,
+          focusSlot: Number.isFinite(Number(b.focusSlot)) && Number(b.focusSlot) > 0 ? Math.round(Number(b.focusSlot)) : undefined,
+          focusTotal: Number.isFinite(Number(b.focusTotal)) && Number(b.focusTotal) > 0 ? Math.round(Number(b.focusTotal)) : undefined,
         };
       })
     : [];
 
+  const beats = tightenBeatPacing(rawBeats);
   const metadata = normalizeMetadata(parsed.metadata);
   const recommendation = normalizeRecommendation(parsed.audioRecommendation, angle);
 
@@ -787,24 +935,100 @@ function buildDeterministicFallback(
     ],
   };
 
-  const hooks = hooksByAngle[angle];
-  const prompt1 = `Moody cinematic software developer desk with dark ultrawide monitor showing glowing code architecture, dramatic cobalt rim lighting, shallow depth of field, 9:16 vertical`;
-  const prompt2 = `Futuristic server rack fiber optic pulses in dark slate studio, crisp volumetric light beams, minimalist technical photography, 9:16 vertical`;
+  const look = classifyTopicLook(rawInput);
+  const hooks = hooksByAngle[angle]
+    .concat([
+      {
+        tag: 'Open Loop',
+        formula: 'Open Loop',
+        text: `Watch till step 3 on ${subject}—that single shift changes everything.`,
+      },
+    ])
+    .map((h, i) => {
+      const formula = h.formula || h.tag || ['Stat Shock', 'Contrarian', 'Stakes', 'Open Loop'][i] || 'Hook';
+      const graded = scoreHookCandidate(h.text, formula);
+      return {
+        ...h,
+        formula,
+        score: graded.score,
+        reason: graded.reason,
+        openLoop: 'Pay close attention to #3—that is where everything flips.',
+      };
+    })
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+
+  const prompt1 = `Moody cinematic editorial portrait and glowing display lighting, dramatic cobalt and amber rim light, shallow depth of field, 9:16 vertical`;
 
   const beats: Beat[] = [
     {
       id: `beat-${Date.now()}-0`,
-      duration: 5,
+      duration: 3.4,
       narration: ensureSentencePunctuation(hooks[0].text),
       visualType: 'ai',
       prompt: prompt1,
       codeSnippet: code,
       sfx: 'subdrop',
+      transition: 'zoom',
+      lookVariant: look,
+      isColdOpen: true,
+      highlightWord: extractHighlightWord(hooks[0].text),
+      motionHeadline: 'BEFORE YOU SCROLL',
       imageUrl: buildFluxImageUrl(prompt1, 101, pollinationsKey),
     },
     {
       id: `beat-${Date.now()}-1`,
-      duration: 6,
+      duration: 3.6,
+      narration: `Pay close attention to the third step on ${subject}, because that is where the real shift happens.`,
+      visualType: 'motion',
+      motionPreset: 'chapter-card',
+      lookVariant: look,
+      motionHeadline: 'The step most people miss',
+      motionMetric: 'OPEN LOOP',
+      focusTotal: 3,
+      focusSlot: 3,
+      transition: 'flash',
+      sfx: 'subdrop',
+      prompt: '',
+      codeSnippet: '',
+    },
+    {
+      id: `beat-${Date.now()}-2`,
+      duration: 4.5,
+      narration: `Compare doing this the slow way versus one focused workflow on ${subject}.`,
+      visualType: 'motion',
+      motionPreset: 'receipt-card',
+      lookVariant: 'editorial',
+      motionHeadline: 'Same hours.',
+      paperTitle: 'WORKFLOW PROOF',
+      paperSubtitle: 'COMPARE',
+      paperTotal: '3X FASTER',
+      paperCircled: true,
+      motionPoints: ['Old process | 3 hrs', 'New system | 40 min', 'Revisions | Zero'],
+      transition: 'slide-up',
+      sfx: 'whoosh',
+      prompt: '',
+      codeSnippet: '',
+    },
+    {
+      id: `beat-${Date.now()}-3`,
+      duration: 4.2,
+      narration: `One clean click turns the draft into a finished output you can ship right now.`,
+      visualType: 'motion',
+      motionPreset: 'ui-popup',
+      lookVariant: 'kinetic-dev',
+      motionHeadline: 'Ship with one click',
+      motionMetric: 'READY TO SEND',
+      uiTitle: `${subject.slice(0, 18).toUpperCase().replace(/\s+/g, '_')}.MP4`,
+      uiActionLabel: 'Export & post',
+      uiDoneLabel: 'Ready to post ✓',
+      transition: 'zoom',
+      sfx: 'keystroke',
+      prompt: '',
+      codeSnippet: '',
+    },
+    {
+      id: `beat-${Date.now()}-4`,
+      duration: 4.8,
       narration: `Most people rush past how ${subject} really works, and that is exactly where the biggest mistakes start.`,
       visualType: 'motion',
       motionPreset: 'kinetic-title',
@@ -816,7 +1040,7 @@ function buildDeterministicFallback(
       sfx: 'whoosh',
     },
     {
-      id: `beat-${Date.now()}-2`,
+      id: `beat-${Date.now()}-5`,
       duration: 7,
       narration: 'Instead of juggling disconnected pieces, break the workflow down into one crisp sequence where every step feeds the next.',
       visualType: 'code',
@@ -825,17 +1049,21 @@ function buildDeterministicFallback(
       sfx: 'keystroke',
     },
     {
-      id: `beat-${Date.now()}-3`,
+      id: `beat-${Date.now()}-6`,
       duration: 7,
       narration: 'Every stage runs cleanly from start to finish with predictable timing, clear structure, and zero dropped frames at the end.',
       visualType: 'ai',
-      prompt: prompt2,
+      prompt: `Clean minimalist architectural studio desk at blue hour with crisp geometric lighting, 9:16 vertical editorial composition`,
       codeSnippet: code,
       sfx: 'whoosh',
-      imageUrl: buildFluxImageUrl(prompt2, 202, pollinationsKey),
+      imageUrl: buildFluxImageUrl(
+        `Clean minimalist architectural studio desk at blue hour with crisp geometric lighting, 9:16 vertical editorial composition`,
+        202,
+        pollinationsKey,
+      ),
     },
     {
-      id: `beat-${Date.now()}-4`,
+      id: `beat-${Date.now()}-7`,
       duration: 6,
       narration: `Once you see the full picture behind ${subject}, the whole process feels simpler, faster, and far more reliable to repeat.`,
       visualType: 'motion',
@@ -843,12 +1071,12 @@ function buildDeterministicFallback(
       motionHeadline: 'Full Workflow',
       motionPoints: ['Grab attention fast', 'Build real depth', 'Close with impact'],
       motionAccent: 'cyan',
-      prompt: prompt2,
+      prompt: prompt1,
       codeSnippet: '',
       sfx: 'whoosh',
     },
     {
-      id: `beat-${Date.now()}-5`,
+      id: `beat-${Date.now()}-8`,
       duration: 6,
       narration: buildUniqueOutroLine('follow-question', subject),
       visualType: 'motion',
@@ -856,7 +1084,7 @@ function buildDeterministicFallback(
       motionHeadline: 'Follow for more',
       motionMetric: 'YOUR TAKE?',
       motionAccent: 'indigo',
-      prompt: prompt2,
+      prompt: prompt1,
       codeSnippet: '',
       sfx: 'whoosh',
     },
