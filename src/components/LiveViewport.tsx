@@ -184,8 +184,9 @@ export function LiveViewport({
     };
   }, []);
 
+  const hasScenes = project.beats.length > 0;
   const totalDuration = useMemo(
-    () => Math.max(1, project.beats.reduce((acc, b) => acc + b.duration, 0)),
+    () => (project.beats.length === 0 ? 0 : Math.max(1, project.beats.reduce((acc, b) => acc + b.duration, 0))),
     [project.beats],
   );
 
@@ -277,9 +278,33 @@ export function LiveViewport({
 
   const drawToTarget = useCallback(
     (canvas: HTMLCanvasElement, t: number) => {
-      if (project.beats.length === 0) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+
+      if (project.beats.length === 0) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = '#0a0e14';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const s = canvas.width / 720;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.lineWidth = Math.max(1, 1.5 * s);
+        const pad = 44 * s;
+        ctx.strokeRect(pad, pad, canvas.width - pad * 2, canvas.height - pad * 2);
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = `600 ${Math.round(22 * s)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillText('Blank Canvas', canvas.width / 2, canvas.height / 2 - 16 * s);
+
+        ctx.fillStyle = '#475569';
+        ctx.font = `400 ${Math.round(16 * s)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillText('Enter your idea or add a scene', canvas.width / 2, canvas.height / 2 + 18 * s);
+        ctx.restore();
+        return;
+      }
 
       const { index, beat, progress, startTime } = getBeatAtTime(t);
       const prevBeat = index > 0 ? project.beats[index - 1] : null;
@@ -326,6 +351,13 @@ export function LiveViewport({
     },
     [drawToTarget],
   );
+
+  // Reset playhead cleanly when switching to a blank project.
+  useEffect(() => {
+    if (project.beats.length === 0 && currentTime !== 0) {
+      setCurrentTime(0);
+    }
+  }, [project.beats.length, currentTime]);
 
   // Only redraw from React currentTime state when paused/scrubbing so async commits never pull playback backwards.
   useEffect(() => {
@@ -971,7 +1003,7 @@ export function LiveViewport({
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-[#f1f5f9] truncate">Live 9:16 Preview</h2>
           <p className="text-xs font-mono text-[#64748b]">
-            {currentTime.toFixed(1)}s / {totalDuration.toFixed(1)}s · {activeQualityMeta.short}
+            {hasScenes ? `${currentTime.toFixed(1)}s / ${totalDuration.toFixed(1)}s` : '0.0s / 0.0s'} · {activeQualityMeta.short}
           </p>
         </div>
 
@@ -1001,9 +1033,9 @@ export function LiveViewport({
       <button
         type="button"
         onClick={handleTogglePlay}
-        disabled={isExporting}
+        disabled={isExporting || !hasScenes}
         aria-label={isPlaying ? 'Pause video preview' : 'Play video preview'}
-        title={isPlaying ? 'Tap to pause' : 'Tap to play'}
+        title={!hasScenes ? 'Add a scene or generate a script to preview' : isPlaying ? 'Tap to pause' : 'Tap to play'}
         className="group mx-auto aspect-9/16 w-full max-w-[236px] md:w-auto md:max-w-full md:h-[clamp(240px,calc(100vh-495px),475px)] rounded-xl overflow-hidden border border-[#232c3b] bg-[#0a0e14] relative block cursor-pointer disabled:cursor-default focus-visible:outline-2 focus-visible:outline-[#3b82f6]"
       >
         <canvas
@@ -1012,7 +1044,7 @@ export function LiveViewport({
           height={PREVIEW_HEIGHT}
           className="w-full h-full block"
         />
-        {!isPlaying && !isExporting && (
+        {hasScenes && !isPlaying && !isExporting && (
           <span
             aria-hidden="true"
             className="absolute inset-0 flex items-center justify-center bg-black/15 group-hover:bg-black/25 transition-colors"
@@ -1237,7 +1269,7 @@ export function LiveViewport({
         <button
           type="button"
           onClick={handleTogglePlay}
-          disabled={isExporting}
+          disabled={isExporting || !hasScenes}
           className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-zinc-100 px-3 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
         >
           {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
@@ -1251,8 +1283,9 @@ export function LiveViewport({
             setIsPlaying(false);
             setCurrentTime(0);
           }}
+          disabled={!hasScenes}
           aria-label="Reset playhead"
-          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-[#232c3b] bg-[#0a0e14] text-[#cbd5e1] hover:text-white hover:border-[#313d50] cursor-pointer shrink-0"
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-[#232c3b] bg-[#0a0e14] text-[#cbd5e1] hover:text-white hover:border-[#313d50] cursor-pointer shrink-0 disabled:opacity-40"
         >
           <RotateCcw className="w-4 h-4" />
         </button>
@@ -1260,9 +1293,10 @@ export function LiveViewport({
         <button
           type="button"
           onClick={handleDownloadThumbnail}
+          disabled={!hasScenes}
           aria-label={`Download ${activeQualityMeta.short} cover PNG`}
           title={`Download ${activeQualityMeta.short} Cover PNG`}
-          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-[#232c3b] bg-[#0a0e14] text-[#cbd5e1] hover:text-white hover:border-[#313d50] cursor-pointer shrink-0"
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-[#232c3b] bg-[#0a0e14] text-[#cbd5e1] hover:text-white hover:border-[#313d50] cursor-pointer shrink-0 disabled:opacity-40"
         >
           <ImageIcon className="w-4 h-4" />
         </button>
@@ -1271,7 +1305,7 @@ export function LiveViewport({
       <button
         type="button"
         onClick={handleExportVideo}
-        disabled={isExporting}
+        disabled={isExporting || !hasScenes}
         className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#3b82f6] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#60a5fa] transition-colors text-center leading-tight cursor-pointer disabled:opacity-60"
       >
         {isExporting ? (

@@ -123,88 +123,39 @@ const SCHEDULE_KEY = 'devcast_studio_schedule_v1';
 const VOICEOVER_BLOB_KEY = 'active_voiceover_blob';
 
 function createDefaultProject(): StudioProject {
-  const prompt1 =
-    'Moody cinematic software developer desk with dark ultrawide monitor showing glowing TypeScript code, cobalt rim lighting, shallow depth of field, 9:16 vertical';
-  const prompt2 =
-    'Minimalist dark server infrastructure rack with subtle indigo fiber glow, precision hardware photography, 9:16 vertical';
-
   return {
     angle: 'breakdown',
-    rawInput:
-      'Built a zero-cost short-form tech video studio inside the browser using HTML5 Canvas, Web Audio API auto-ducking, and Gemini AI.',
-    hooks: [
-      {
-        tag: 'Builder Proof',
-        text: 'I replaced five paid video tools with one browser canvas.',
-      },
-      {
-        tag: 'Curiosity Gap',
-        text: 'How a 9:16 video editor runs locally with zero render servers.',
-      },
-      {
-        tag: 'Fast Breakdown',
-        text: 'Inside the Web Audio and Canvas pipeline behind DevCast Studio.',
-      },
-    ],
-    beats: [
-      {
-        id: 'beat-default-1',
-        duration: 4,
-        narration: 'I replaced five paid video tools with one browser canvas.',
-        visualType: 'ai',
-        prompt: prompt1,
-        codeSnippet: '',
-        sfx: 'subdrop',
-        imageUrl: buildFluxImageUrl(prompt1, 101),
-      },
-      {
-        id: 'beat-default-2',
-        duration: 5,
-        narration: 'Every frame renders live at 1080p vertical with syntax-highlighted code cards.',
-        visualType: 'code',
-        prompt: prompt1,
-        codeSnippet: `const stream = canvas.captureStream(30);\nconst audio = engine.getExportStream();\n\nconst recorder = new MediaRecorder(\n  new MediaStream([...stream.getTracks(),\n    ...(audio?.getTracks() ?? [])])\n);\nrecorder.start();`,
-        sfx: 'keystroke',
-      },
-      {
-        id: 'beat-default-3',
-        duration: 5,
-        narration: 'Web Audio automatically ducks your synth beat whenever your voiceover speaks.',
-        visualType: 'ai',
-        prompt: prompt2,
-        codeSnippet: '',
-        sfx: 'whoosh',
-        imageUrl: buildFluxImageUrl(prompt2, 202),
-      },
-      {
-        id: 'beat-default-4',
-        duration: 4,
-        narration: 'Export straight to WebM and ship to Shorts, Reels, or TikTok in seconds.',
-        visualType: 'code',
-        prompt: prompt2,
-        codeSnippet: `// Zero monthly cloud render fees\nexport async function publishShort() {\n  return { format: "9:16", cost: "$0/mo" };\n}`,
-        sfx: 'keystroke',
-      },
-    ],
+    rawInput: '',
+    hooks: [],
+    beats: [],
     musicVibe: 'synthwave',
     selectedTrack: null,
     recommendation: {
-      recommendedSearch: 'dark synthwave cyberpunk',
-      vibeReason: 'Crisp 114 BPM synthwave pulse keeps technical breakdowns energetic and readable.',
-      voicePersona: 'Clear, analytical systems explainer',
-      voiceRate: 1.04,
+      recommendedSearch: '',
+      vibeReason: '',
+      voicePersona: '',
+      voiceRate: 1.0,
     },
     captionStyle: 'pop',
     autoDuck: true,
     musicVolume: 75,
     duckLevel: 25,
     metadata: {
-      title: 'How I built a $0 in-browser short-form video studio',
-      caption:
-        'Combining HTML5 Canvas, Web Audio auto-ducking, and AI scripting inside a local-first browser studio.',
-      tags: '#coding #webdev #typescript #buildinpublic #softwareengineer',
+      title: '',
+      caption: '',
+      tags: '',
     },
   };
+}
+
+function isUntouchedLegacySeed(proj?: Partial<StudioProject> | null): boolean {
+  if (!proj) return false;
+  const firstBeatId = proj.beats?.[0]?.id;
+  const raw = proj.rawInput?.trim() || '';
+  return (
+    firstBeatId === 'beat-default-1' &&
+    raw.startsWith('Built a zero-cost short-form tech video studio inside the browser')
+  );
 }
 
 function loadSavedProject(): StudioProject {
@@ -212,10 +163,11 @@ function loadSavedProject(): StudioProject {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultProject();
     const parsed = JSON.parse(raw) as Partial<StudioProject>;
-    if (!parsed.beats || !Array.isArray(parsed.beats) || parsed.beats.length === 0) {
+    if (isUntouchedLegacySeed(parsed)) {
       return createDefaultProject();
     }
-    const sanitizedBeats: Beat[] = parsed.beats.map((b, idx) => {
+    const beatsArray = Array.isArray(parsed.beats) ? parsed.beats : [];
+    const sanitizedBeats: Beat[] = beatsArray.map((b, idx) => {
       const normalizedType: VisualType =
         b.visualType === 'code' || b.visualType === 'motion' ? b.visualType : 'ai';
       const needsImage =
@@ -232,6 +184,7 @@ function loadSavedProject(): StudioProject {
       ...createDefaultProject(),
       ...parsed,
       beats: sanitizedBeats,
+      hooks: Array.isArray(parsed.hooks) ? parsed.hooks : [],
       musicVolume: typeof parsed.musicVolume === 'number' ? parsed.musicVolume : 75,
       duckLevel: typeof parsed.duckLevel === 'number' ? parsed.duckLevel : 25,
     };
@@ -245,8 +198,13 @@ function loadInitialSessions(): OpenVideoSession[] {
     const raw = localStorage.getItem(OPEN_SESSIONS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as OpenVideoSession[];
-      if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.project?.beats?.length) {
-        return parsed.slice(0, 6);
+      if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.project) {
+        const cleaned = parsed.slice(0, 6).map((session) =>
+          isUntouchedLegacySeed(session.project)
+            ? { ...session, title: 'Untitled Video', project: createDefaultProject() }
+            : session,
+        );
+        return cleaned;
       }
     }
   } catch {
@@ -668,6 +626,14 @@ export default function App() {
     setOpenSessions((prev) => [...buildSyncedSessions(prev).slice(-5), session]);
     setActiveProjectId(id);
     setProject(fresh);
+    setSelectedBeatIdx(0);
+    setStoryBrief(null);
+    setActiveLens(null);
+    setImageNotices({});
+    setGenerationStatus(null);
+    setScriptError(null);
+    setUploadedScriptText('');
+    setUploadedFileName(null);
     setExportedVideoUrl(null);
     setExportedVideoBlob(null);
     setExportedThumbUrl(null);
@@ -1110,36 +1076,22 @@ export default function App() {
 
   function handleAddBeat(visualType: VisualType = 'ai', insertAfterIndex?: number) {
     const newId = `beat-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const starterPrompt =
-      'Describe any scene, subject, lighting, mood, or art style for this frame';
     const newBeat: Beat = {
       id: newId,
-      duration: 5,
-      narration:
-        visualType === 'code'
-          ? 'Walk through the exact snippet powering this step.'
-          : visualType === 'motion'
-            ? 'Highlight the core takeaway with crisp animated motion graphics.'
-            : 'Describe what happens in this scene.',
+      duration: 4,
+      narration: '',
       visualType,
-      prompt: starterPrompt,
+      prompt: '',
       imageStyle: 'freeform',
-      codeSnippet:
-        visualType === 'code' ? `// Add your snippet\nexport const step = "READY";` : '',
+      codeSnippet: '',
       sfx: visualType === 'motion' ? 'subdrop' : 'whoosh',
       transition: visualType === 'motion' ? 'slide-up' : 'crossfade',
-      imageUrl:
-        visualType === 'ai'
-          ? buildFluxImageUrl(starterPrompt, Math.floor(Math.random() * 500) + 50)
-          : undefined,
+      imageUrl: undefined,
       motionPreset: visualType === 'motion' ? 'kinetic-title' : undefined,
-      motionHeadline: visualType === 'motion' ? 'The Core Idea' : undefined,
-      motionMetric: visualType === 'motion' ? 'KEY POINT' : undefined,
+      motionHeadline: visualType === 'motion' ? '' : undefined,
+      motionMetric: visualType === 'motion' ? '' : undefined,
       motionAccent: visualType === 'motion' ? 'indigo' : undefined,
-      motionPoints:
-        visualType === 'motion'
-          ? ['Fast hook in frame 1', 'Animated visual callout', 'Zero static slides']
-          : undefined,
+      motionPoints: visualType === 'motion' ? [] : undefined,
     };
     setProject((prev) => {
       const next = [...prev.beats];
@@ -2135,6 +2087,7 @@ export default function App() {
               )}
 
               {/* Scored Opening Hook Switcher */}
+              {project.hooks.length > 0 && (
               <section className="space-y-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[#e2e8f0]">
@@ -2224,6 +2177,7 @@ export default function App() {
                   })}
                 </div>
               </section>
+              )}
             </div>
           )}
 
@@ -2267,6 +2221,25 @@ export default function App() {
                 </div>
               </div>
 
+              {project.beats.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#313d50] bg-[#11161f]/70 p-6 sm:p-8 text-center space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-semibold text-[#f1f5f9]">No scenes yet</h2>
+                    <p className="text-xs text-[#94a3b8] max-w-md mx-auto">
+                      Enter your topic or script in Idea &amp; Hook to generate scenes automatically, or add a blank scene manually using the buttons above.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => goToStep('idea')}
+                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#3b82f6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#60a5fa] transition-colors cursor-pointer"
+                  >
+                    Go to Idea &amp; Hook
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+              <>
               {/* Consistent Transition & SFX Preset Bar */}
               <div className="rounded-lg border border-[#232c3b] bg-[#0a0e14]/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-[#94a3b8]">
@@ -3246,6 +3219,8 @@ export default function App() {
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
+              </>
+              )}
             </div>
           )}
 
