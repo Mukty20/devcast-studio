@@ -102,6 +102,202 @@ export interface Beat {
   chapterNumber?: string;
   focusSlot?: number;
   focusTotal?: number;
+  /** AI-authored non-template declarative Canvas choreography blueprint. */
+  motionScene?: MotionSceneSpec;
+  /** Narrative role assigned by the dedicated Story & Visual Director model. */
+  storyRole?: string;
+  /** Shot framing/composition direction so AI images feel cinematically varied. */
+  shotFraming?: string;
+  /** Explanation of how this visual resonates with the spoken line and previous shot. */
+  resonanceNote?: string;
+  /** Suggested camera movement feel for this shot. */
+  cameraMotion?: string;
+}
+
+export interface VisualWorld {
+  colorMood: string;
+  lighting: string;
+  cameraLanguage: string;
+  recurringMotif: string;
+  styleDirective: string;
+  avoidCliches?: string;
+}
+
+export interface MotionScenePalette {
+  bg: string;
+  bgEnd?: string;
+  surface: string;
+  text: string;
+  muted: string;
+  accent: string;
+  accentAlt: string;
+}
+
+export interface MotionSceneCamera {
+  zoomFrom?: number;
+  zoomTo?: number;
+  panX?: number;
+  panY?: number;
+  shakeOnEnter?: boolean;
+}
+
+export type MotionEasingName = 'linear' | 'easeOut' | 'easeInOut' | 'spring' | 'snappy';
+
+export interface MotionLayerBase {
+  id?: string;
+  start?: number; // 0..1 normalized beat progress
+  end?: number; // 0..1 normalized beat progress
+  easing?: MotionEasingName;
+  opacity?: number;
+  rotation?: number; // degrees
+}
+
+export interface MotionTextLayer extends MotionLayerBase {
+  kind: 'text';
+  text: string;
+  x: number; // 0..1 safe stage
+  y: number; // 0..1 safe stage
+  w?: number; // 0..1 max width
+  size?: number; // logical px (12..96)
+  weight?: number; // 400..900
+  align?: 'left' | 'center' | 'right';
+  color?: string;
+  font?: 'sans' | 'mono';
+  reveal?: 'pop' | 'fade' | 'slide-up' | 'slide-left' | 'typewriter' | 'word-stagger' | 'highlight-sweep';
+  accentBg?: string;
+  maxLines?: number;
+}
+
+export interface MotionShapeLayer extends MotionLayerBase {
+  kind: 'shape';
+  shape: 'rect' | 'rounded-rect' | 'circle' | 'ring' | 'arc' | 'line' | 'diamond';
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  radius?: number;
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  animate?: 'scale-in' | 'draw' | 'pulse' | 'orbit' | 'sweep';
+}
+
+export interface MotionConnectorLayer extends MotionLayerBase {
+  kind: 'connector';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  cx?: number; // optional quadratic bezier control point x
+  cy?: number; // optional quadratic bezier control point y
+  color?: string;
+  strokeWidth?: number;
+  arrow?: boolean;
+  dashed?: boolean;
+  pulse?: boolean;
+}
+
+export interface MotionCounterLayer extends MotionLayerBase {
+  kind: 'counter';
+  from: number;
+  to: number;
+  prefix?: string;
+  suffix?: string;
+  label?: string;
+  decimals?: number;
+  x: number;
+  y: number;
+  size?: number;
+  color?: string;
+}
+
+export interface MotionMeterLayer extends MotionLayerBase {
+  kind: 'meter';
+  x: number;
+  y: number;
+  w: number;
+  h?: number;
+  value: number; // 0..1
+  label?: string;
+  valueLabel?: string;
+  color?: string;
+  trackColor?: string;
+  segments?: number;
+}
+
+export interface MotionCardLayer extends MotionLayerBase {
+  kind: 'card';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title?: string;
+  body?: string;
+  eyebrow?: string;
+  accent?: string;
+  fill?: string;
+  stroke?: string;
+  strikethrough?: boolean;
+  checkMark?: boolean;
+  enterFrom?: 'bottom' | 'left' | 'right' | 'scale';
+}
+
+export interface MotionParticlesLayer extends MotionLayerBase {
+  kind: 'particles';
+  style: 'motes' | 'rings' | 'bars' | 'grid-dots';
+  count?: number;
+  color?: string;
+}
+
+export type MotionSceneLayer =
+  | MotionTextLayer
+  | MotionShapeLayer
+  | MotionConnectorLayer
+  | MotionCounterLayer
+  | MotionMeterLayer
+  | MotionCardLayer
+  | MotionParticlesLayer;
+
+export interface MotionSceneSpec {
+  concept?: string;
+  backgroundStyle: 'solid' | 'gradient' | 'radial' | 'grid' | 'stripes' | 'spotlight';
+  palette: MotionScenePalette;
+  camera?: MotionSceneCamera;
+  layers: MotionSceneLayer[];
+}
+
+export interface ReferenceAsset {
+  id: string;
+  kind: 'video' | 'image';
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec?: number;
+  thumbnailUrl?: string;
+  /** Key used inside IndexedDB to retrieve raw uploaded media blob per project. */
+  blobKey: string;
+}
+
+export interface ReferenceStyleDNA {
+  summary: string;
+  pacing: {
+    minCutSec: number;
+    maxCutSec: number;
+    rhythmLabel: string;
+  };
+  palette: {
+    background: string;
+    surface: string;
+    primaryText: string;
+    accent: string;
+    secondaryAccent: string;
+  };
+  typographyFeel: string;
+  motionVocabulary: string;
+  hookMechanics: string;
+  energyLevel: 'calm' | 'balanced' | 'punchy' | 'kinetic';
+  sourceCount: number;
+  analyzedAt: number;
 }
 
 export interface MusicTrack {

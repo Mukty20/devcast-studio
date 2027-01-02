@@ -1,4 +1,5 @@
 import type { Beat, CaptionStyle } from '../types/studio';
+import { renderMotionScene } from './motionSceneRenderer';
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
@@ -1576,6 +1577,11 @@ function drawMotionGraphicsVisual(
   beat: Beat,
   progress: number,
 ): void {
+  if (beat.motionScene && Array.isArray(beat.motionScene.layers) && beat.motionScene.layers.length > 0) {
+    renderMotionScene(ctx, width, height, beat.motionScene, progress);
+    return;
+  }
+
   const accent = MOTION_ACCENT_HEX[beat.motionAccent ?? 'indigo'] ?? MOTION_ACCENT_HEX.indigo;
   const preset = beat.motionPreset ?? 'kinetic-title';
 

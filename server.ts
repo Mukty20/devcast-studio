@@ -178,7 +178,7 @@ async function generateStructuredJsonViaInteractions(
           input,
           system_instruction: systemInstruction,
           store: false,
-          generation_config: { thinking_level: thinkingLevel, temperature: 1.05 },
+          generation_config: { thinking_level: thinkingLevel },
           response_format: {
             type: "text",
             mime_type: "application/json",
@@ -222,6 +222,635 @@ async function generateStructuredJsonViaInteractions(
     }
   }
   throw lastErr;
+}
+
+async function generateMultimodalJsonViaInteractions(
+  inputParts: Array<Record<string, unknown>>,
+  systemInstruction: string,
+  schema: Record<string, unknown>,
+): Promise<unknown> {
+  const normalizedSchema = toLowerJsonSchema(schema);
+  const attempts: Array<{ model: string; thinkingLevel: "minimal" | "low"; timeoutMs: number }> = [
+    { model: "gemini-helium", thinkingLevel: "low", timeoutMs: 42000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "minimal", timeoutMs: 28000 },
+  ];
+  let lastErr: unknown;
+  for (const { model, thinkingLevel, timeoutMs } of attempts) {
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model,
+          input: inputParts as unknown as string,
+          system_instruction: systemInstruction,
+          store: false,
+          generation_config: { thinking_level: thinkingLevel },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: normalizedSchema,
+          },
+        }),
+        timeoutMs,
+        model,
+      );
+      let rawText = (typeof interaction.output_text === "string" ? interaction.output_text : "").trim();
+      if (!rawText && Array.isArray(interaction.steps)) {
+        for (let i = interaction.steps.length - 1; i >= 0; i--) {
+          const step = interaction.steps[i];
+          if (step && "content" in step && Array.isArray(step.content)) {
+            const textPart = step.content
+              .slice()
+              .reverse()
+              .find((c) => c && typeof c === "object" && "type" in c && c.type === "text" && "text" in c && typeof c.text === "string");
+            if (textPart && "text" in textPart && typeof textPart.text === "string") {
+              rawText = textPart.text.trim();
+              break;
+            }
+          }
+        }
+      }
+      return parseJsonResponse(rawText);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr ?? new Error("Multimodal analysis failed.");
+}
+
+interface ServerReferenceDna {
+  summary?: string;
+  pacing?: { minCutSec?: number; maxCutSec?: number; rhythmLabel?: string };
+  palette?: {
+    background?: string;
+    surface?: string;
+    primaryText?: string;
+    accent?: string;
+    secondaryAccent?: string;
+  };
+  typographyFeel?: string;
+  motionVocabulary?: string;
+  hookMechanics?: string;
+  energyLevel?: string;
+}
+
+function sanitizeServerReferenceDna(raw: unknown): ServerReferenceDna | null {
+  if (!raw || typeof raw !== "object") return null;
+  const d = raw as Record<string, unknown>;
+  const pacing = (d.pacing && typeof d.pacing === "object" ? d.pacing : {}) as Record<string, unknown>;
+  const palette = (d.palette && typeof d.palette === "object" ? d.palette : {}) as Record<string, unknown>;
+  const summary = typeof d.summary === "string" ? d.summary.trim().slice(0, 320) : "";
+  if (!summary && !d.motionVocabulary) return null;
+  return {
+    summary,
+    pacing: {
+      minCutSec: Math.max(1.4, Math.min(6, Number(pacing.minCutSec) || 2.2)),
+      maxCutSec: Math.max(2.2, Math.min(8, Number(pacing.maxCutSec) || 4.0)),
+      rhythmLabel: typeof pacing.rhythmLabel === "string" ? pacing.rhythmLabel.slice(0, 80) : "Dynamic cuts",
+    },
+    palette: {
+      background: typeof palette.background === "string" ? palette.background.slice(0, 24) : "#0a0e14",
+      surface: typeof palette.surface === "string" ? palette.surface.slice(0, 24) : "#141d2e",
+      primaryText: typeof palette.primaryText === "string" ? palette.primaryText.slice(0, 24) : "#f8fafc",
+      accent: typeof palette.accent === "string" ? palette.accent.slice(0, 24) : "#3b82f6",
+      secondaryAccent: typeof palette.secondaryAccent === "string" ? palette.secondaryAccent.slice(0, 24) : "#38bdf8",
+    },
+    typographyFeel: typeof d.typographyFeel === "string" ? d.typographyFeel.slice(0, 140) : "",
+    motionVocabulary: typeof d.motionVocabulary === "string" ? d.motionVocabulary.slice(0, 220) : "",
+    hookMechanics: typeof d.hookMechanics === "string" ? d.hookMechanics.slice(0, 200) : "",
+    energyLevel:
+      d.energyLevel === "calm" || d.energyLevel === "balanced" || d.energyLevel === "punchy" || d.energyLevel === "kinetic"
+        ? d.energyLevel
+        : "punchy",
+  };
+}
+
+function formatReferenceDnaPrompt(dna: ServerReferenceDna | null): string {
+  if (!dna) return "";
+  return `\nREFERENCE STYLE DNA (match STYLE, PACING, COLOR HARMONY, and MOTION ENERGY ONLY—NEVER copy any text, logo, brand, or subject from the reference!):
+- Visual Energy Summary: ${dna.summary}
+- Pacing Cadence: ${dna.pacing?.minCutSec ?? 2.2}s–${dna.pacing?.maxCutSec ?? 4.0}s per scene (${dna.pacing?.rhythmLabel ?? "dynamic"}) · Energy: ${dna.energyLevel ?? "punchy"}
+- Color Harmony Tokens: bg ${dna.palette?.background}, surface ${dna.palette?.surface}, text ${dna.palette?.primaryText}, accent ${dna.palette?.accent}, alt ${dna.palette?.secondaryAccent}
+- Typography Feel: ${dna.typographyFeel || "Bold crisp contrast"}
+- Motion Vocabulary: ${dna.motionVocabulary || "Layered kinetic reveals with clean depth"}
+- Hook Mechanics: ${dna.hookMechanics || "Sharp question or visual tension in the first 2 seconds"}\n`;
+}
+
+const REFERENCE_DNA_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    summary: { type: Type.STRING },
+    pacing: {
+      type: Type.OBJECT,
+      properties: {
+        minCutSec: { type: Type.NUMBER },
+        maxCutSec: { type: Type.NUMBER },
+        rhythmLabel: { type: Type.STRING },
+      },
+      required: ["minCutSec", "maxCutSec", "rhythmLabel"],
+    },
+    palette: {
+      type: Type.OBJECT,
+      properties: {
+        background: { type: Type.STRING },
+        surface: { type: Type.STRING },
+        primaryText: { type: Type.STRING },
+        accent: { type: Type.STRING },
+        secondaryAccent: { type: Type.STRING },
+      },
+      required: ["background", "surface", "primaryText", "accent", "secondaryAccent"],
+    },
+    typographyFeel: { type: Type.STRING },
+    motionVocabulary: { type: Type.STRING },
+    hookMechanics: { type: Type.STRING },
+    energyLevel: { type: Type.STRING },
+  },
+  required: ["summary", "pacing", "palette", "typographyFeel", "motionVocabulary", "hookMechanics", "energyLevel"],
+};
+
+const MOTION_SCENE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    concept: { type: Type.STRING },
+    backgroundStyle: { type: Type.STRING },
+    palette: {
+      type: Type.OBJECT,
+      properties: {
+        bg: { type: Type.STRING },
+        bgEnd: { type: Type.STRING },
+        surface: { type: Type.STRING },
+        text: { type: Type.STRING },
+        muted: { type: Type.STRING },
+        accent: { type: Type.STRING },
+        accentAlt: { type: Type.STRING },
+      },
+      required: ["bg", "surface", "text", "muted", "accent", "accentAlt"],
+    },
+    camera: {
+      type: Type.OBJECT,
+      properties: {
+        zoomFrom: { type: Type.NUMBER },
+        zoomTo: { type: Type.NUMBER },
+        panX: { type: Type.NUMBER },
+        panY: { type: Type.NUMBER },
+        shakeOnEnter: { type: Type.BOOLEAN },
+      },
+    },
+    layers: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          kind: { type: Type.STRING },
+          start: { type: Type.NUMBER },
+          end: { type: Type.NUMBER },
+          easing: { type: Type.STRING },
+          opacity: { type: Type.NUMBER },
+          rotation: { type: Type.NUMBER },
+          text: { type: Type.STRING },
+          x: { type: Type.NUMBER },
+          y: { type: Type.NUMBER },
+          w: { type: Type.NUMBER },
+          h: { type: Type.NUMBER },
+          size: { type: Type.NUMBER },
+          weight: { type: Type.NUMBER },
+          align: { type: Type.STRING },
+          color: { type: Type.STRING },
+          font: { type: Type.STRING },
+          reveal: { type: Type.STRING },
+          accentBg: { type: Type.STRING },
+          maxLines: { type: Type.NUMBER },
+          shape: { type: Type.STRING },
+          radius: { type: Type.NUMBER },
+          fill: { type: Type.STRING },
+          stroke: { type: Type.STRING },
+          strokeWidth: { type: Type.NUMBER },
+          animate: { type: Type.STRING },
+          x1: { type: Type.NUMBER },
+          y1: { type: Type.NUMBER },
+          x2: { type: Type.NUMBER },
+          y2: { type: Type.NUMBER },
+          cx: { type: Type.NUMBER },
+          cy: { type: Type.NUMBER },
+          arrow: { type: Type.BOOLEAN },
+          dashed: { type: Type.BOOLEAN },
+          pulse: { type: Type.BOOLEAN },
+          from: { type: Type.NUMBER },
+          to: { type: Type.NUMBER },
+          prefix: { type: Type.STRING },
+          suffix: { type: Type.STRING },
+          label: { type: Type.STRING },
+          decimals: { type: Type.NUMBER },
+          value: { type: Type.NUMBER },
+          valueLabel: { type: Type.STRING },
+          trackColor: { type: Type.STRING },
+          segments: { type: Type.NUMBER },
+          title: { type: Type.STRING },
+          body: { type: Type.STRING },
+          eyebrow: { type: Type.STRING },
+          accent: { type: Type.STRING },
+          strikethrough: { type: Type.BOOLEAN },
+          checkMark: { type: Type.BOOLEAN },
+          enterFrom: { type: Type.STRING },
+          style: { type: Type.STRING },
+          count: { type: Type.NUMBER },
+        },
+        required: ["kind"],
+      },
+    },
+  },
+  required: ["concept", "backgroundStyle", "palette", "layers"],
+};
+
+async function choreographMotionSceneViaAI(params: {
+  narration: string;
+  visualReason?: string;
+  conceptHint?: string;
+  prevNarration?: string;
+  nextNarration?: string;
+  storyBrief?: Record<string, unknown> | null;
+  referenceDna?: ServerReferenceDna | null;
+  seed?: number;
+}): Promise<Record<string, unknown> | null> {
+  const seed = params.seed || Math.floor(Math.random() * 999999) + 1;
+  const refBlock = formatReferenceDnaPrompt(params.referenceDna ?? null);
+  const briefLine = params.storyBrief
+    ? `Story context — thesis: "${String(params.storyBrief.thesis ?? "").slice(0, 140)}", tension: "${String(params.storyBrief.tension ?? "").slice(0, 140)}".`
+    : "";
+
+  const systemInstruction =
+    "You are an elite motion graphics director authoring original, non-template declarative Canvas scene blueprints for 9:16 short-form video. Every coordinate is normalized 0..1 inside the safe stage (above bottom captions). Invent a fresh visual composition every single time tailored strictly to the spoken sentence—never reuse stock templates or boring centered title cards.";
+
+  const prompt = `Choreograph ONE bespoke animated motion scene (creative seed #${seed}) for this spoken line:
+Spoken Line: "${params.narration.slice(0, 220)}"
+${params.visualReason ? `Editorial Intent: ${params.visualReason.slice(0, 180)}` : ""}
+${params.conceptHint ? `Visual Concept Hint: ${params.conceptHint.slice(0, 140)}` : ""}
+${params.prevNarration ? `Previous Line: "${params.prevNarration.slice(0, 140)}"` : ""}
+${params.nextNarration ? `Next Line: "${params.nextNarration.slice(0, 140)}"` : ""}
+${briefLine}
+${refBlock}
+CHOREOGRAPHY RULES:
+1. Build 5 to 9 purposeful **layers** in draw order (background atmosphere FIRST, diagrams/cards/connectors in the middle, crisp kinetic typography ON TOP).
+2. Coordinate space: x in 0.1..0.9, y in 0.1..0.88 (safe stage, centered horizontally around x=0.5). Avoid overlapping text layers—give generous vertical breathing room (at least 0.14 apart for text/cards).
+3. Available layer kinds:
+   - "particles": style ("motes"|"rings"|"bars"|"grid-dots"), count (8..26), color, opacity (0.25..0.65).
+   - "shape": shape ("rect"|"rounded-rect"|"circle"|"ring"|"arc"|"line"|"diamond"), x, y, w, h, radius, fill, stroke, strokeWidth, animate ("scale-in"|"draw"|"pulse"|"orbit"|"sweep").
+   - "connector": x1, y1, x2, y2, optional cx/cy for bezier curve, color, strokeWidth, arrow, dashed, pulse.
+   - "card": x, y, w (0.38..0.86), h (0.14..0.28), optional eyebrow, title, body, accent, fill, stroke, strikethrough, checkMark, enterFrom ("bottom"|"left"|"right"|"scale").
+   - "meter": x, y, w (0.65..0.84), h (0.025..0.045), value (0..1), label, valueLabel, color, segments (0 or 6..12).
+   - "counter": from, to, prefix, suffix, label, decimals, x, y, size (42..72), color.
+   - "text": text (short punchy phrase from the spoken line, 1-8 words), x, y, w, size (18..52), weight (500..900), align, color, font ("sans"|"mono"), reveal ("pop"|"fade"|"slide-up"|"slide-left"|"typewriter"|"word-stagger"|"highlight-sweep"), optional accentBg.
+4. Stagger **start** (0.0..0.58) and **end** (0.45..1.0) so elements animate progressively across the beat—never dump everything at t=0.
+5. Pick **backgroundStyle** ("solid"|"gradient"|"radial"|"grid"|"stripes"|"spotlight") and a crisp high-contrast **palette** matching the topic's mood (or the Reference Style DNA colors if provided). Ensure text color strongly contrasts with bg/surface!
+6. Vary layout dynamically based on meaning (comparison stack, curved cause→effect flow, spotlight thesis, gauge reveal, orbital hub, dramatic strikethrough myth vs truth, etc.).`;
+
+  try {
+    const raw = await generateStructuredJsonViaInteractions(prompt, systemInstruction, MOTION_SCENE_SCHEMA);
+    if (raw && typeof raw === "object" && Array.isArray((raw as Record<string, unknown>).layers)) {
+      return raw as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function autoChoreographBeats(
+  beats: Array<Record<string, unknown>>,
+  storyBrief: Record<string, unknown> | null,
+  referenceDna: ServerReferenceDna | null,
+  baseSeed: number,
+  maxScenes = 5,
+): Promise<Array<Record<string, unknown>>> {
+  const motionIndices = beats
+    .map((b, i) => (b && b.visualType === "motion" ? i : -1))
+    .filter((i) => i >= 0)
+    .slice(0, maxScenes);
+
+  if (motionIndices.length === 0) return beats;
+
+  const updated = beats.map((b) => ({ ...b }));
+  await Promise.allSettled(
+    motionIndices.map(async (idx, pos) => {
+      const b = updated[idx];
+      const scene = await choreographMotionSceneViaAI({
+        narration: typeof b.narration === "string" ? b.narration : "",
+        visualReason: typeof b.visualReason === "string" ? b.visualReason : "",
+        conceptHint: typeof b.motionHeadline === "string" ? b.motionHeadline : "",
+        prevNarration: idx > 0 && typeof updated[idx - 1]?.narration === "string" ? String(updated[idx - 1].narration) : "",
+        nextNarration:
+          idx + 1 < updated.length && typeof updated[idx + 1]?.narration === "string"
+            ? String(updated[idx + 1].narration)
+            : "",
+        storyBrief,
+        referenceDna,
+        seed: baseSeed + (pos + 1) * 7919,
+      });
+      if (scene) {
+        updated[idx].motionScene = scene;
+      }
+    }),
+  );
+  return updated;
+}
+
+const STORY_MATCH_MODEL_PRIMARY = "gemini-4-hydrogen";
+const STORY_MATCH_MODEL_FALLBACK = "gemini-helium";
+
+const STORY_MATCH_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    thesis: { type: Type.STRING },
+    tension: { type: Type.STRING },
+    takeaway: { type: Type.STRING },
+    emotionalArc: { type: Type.STRING },
+    visualMetaphor: { type: Type.STRING },
+    visualWorld: {
+      type: Type.OBJECT,
+      properties: {
+        colorMood: { type: Type.STRING },
+        lighting: { type: Type.STRING },
+        cameraLanguage: { type: Type.STRING },
+        recurringMotif: { type: Type.STRING },
+        styleDirective: { type: Type.STRING },
+        avoidCliches: { type: Type.STRING },
+      },
+      required: ["colorMood", "lighting", "cameraLanguage", "recurringMotif", "styleDirective"],
+    },
+    beatBlueprints: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          beatIndex: { type: Type.NUMBER },
+          storyRole: { type: Type.STRING },
+          narrationFocus: { type: Type.STRING },
+          recommendedVisualType: { type: Type.STRING },
+          imageStyle: { type: Type.STRING },
+          shotFraming: { type: Type.STRING },
+          cameraMotion: { type: Type.STRING },
+          concreteVisualSubject: { type: Type.STRING },
+          whyThisVisual: { type: Type.STRING },
+          resonanceNote: { type: Type.STRING },
+          imagePrompt: { type: Type.STRING },
+          visualKeywords: { type: Type.STRING },
+        },
+        required: [
+          "beatIndex",
+          "storyRole",
+          "recommendedVisualType",
+          "shotFraming",
+          "concreteVisualSubject",
+          "whyThisVisual",
+          "resonanceNote",
+          "imagePrompt",
+        ],
+      },
+    },
+  },
+  required: ["thesis", "tension", "takeaway", "emotionalArc", "visualMetaphor", "visualWorld", "beatBlueprints"],
+};
+
+interface StoryMatchBlueprint {
+  beatIndex: number;
+  storyRole: string;
+  narrationFocus?: string;
+  recommendedVisualType: "ai" | "motion" | "code";
+  imageStyle?: string;
+  shotFraming: string;
+  cameraMotion?: string;
+  concreteVisualSubject: string;
+  whyThisVisual: string;
+  resonanceNote: string;
+  imagePrompt: string;
+  visualKeywords?: string;
+}
+
+interface StoryMatchPlan {
+  thesis: string;
+  tension: string;
+  takeaway: string;
+  emotionalArc: string;
+  visualMetaphor: string;
+  visualWorld: {
+    colorMood: string;
+    lighting: string;
+    cameraLanguage: string;
+    recurringMotif: string;
+    styleDirective: string;
+    avoidCliches?: string;
+  };
+  beatBlueprints: StoryMatchBlueprint[];
+  directorModel: string;
+}
+
+function sanitizeStoryMatchPlan(raw: unknown, directorModel: string): StoryMatchPlan | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const vw = (obj.visualWorld && typeof obj.visualWorld === "object" ? obj.visualWorld : {}) as Record<string, unknown>;
+  const rawBeats = Array.isArray(obj.beatBlueprints) ? obj.beatBlueprints : [];
+  const beatBlueprints: StoryMatchBlueprint[] = rawBeats
+    .map((item, idx): StoryMatchBlueprint | null => {
+      if (!item || typeof item !== "object") return null;
+      const b = item as Record<string, unknown>;
+      const vtRaw = typeof b.recommendedVisualType === "string" ? b.recommendedVisualType.toLowerCase().trim() : "ai";
+      const recommendedVisualType: "ai" | "motion" | "code" =
+        vtRaw === "motion" || vtRaw === "code" ? vtRaw : "ai";
+      const imagePrompt = typeof b.imagePrompt === "string" ? b.imagePrompt.trim().slice(0, 600) : "";
+      if (!imagePrompt && !b.concreteVisualSubject) return null;
+      return {
+        beatIndex: Number.isFinite(Number(b.beatIndex)) ? Math.round(Number(b.beatIndex)) : idx,
+        storyRole: typeof b.storyRole === "string" ? b.storyRole.trim().slice(0, 48) : "Beat",
+        narrationFocus: typeof b.narrationFocus === "string" ? b.narrationFocus.trim().slice(0, 180) : undefined,
+        recommendedVisualType,
+        imageStyle: typeof b.imageStyle === "string" ? b.imageStyle.trim().slice(0, 32) : undefined,
+        shotFraming: typeof b.shotFraming === "string" ? b.shotFraming.trim().slice(0, 60) : "Medium framing",
+        cameraMotion: typeof b.cameraMotion === "string" ? b.cameraMotion.trim().slice(0, 60) : undefined,
+        concreteVisualSubject:
+          typeof b.concreteVisualSubject === "string" ? b.concreteVisualSubject.trim().slice(0, 220) : "",
+        whyThisVisual: typeof b.whyThisVisual === "string" ? b.whyThisVisual.trim().slice(0, 220) : "",
+        resonanceNote: typeof b.resonanceNote === "string" ? b.resonanceNote.trim().slice(0, 240) : "",
+        imagePrompt,
+        visualKeywords: typeof b.visualKeywords === "string" ? b.visualKeywords.trim().slice(0, 120) : undefined,
+      };
+    })
+    .filter((x): x is StoryMatchBlueprint => x !== null);
+
+  if (!obj.thesis && beatBlueprints.length === 0) return null;
+  return {
+    thesis: typeof obj.thesis === "string" ? obj.thesis.trim().slice(0, 280) : "",
+    tension: typeof obj.tension === "string" ? obj.tension.trim().slice(0, 280) : "",
+    takeaway: typeof obj.takeaway === "string" ? obj.takeaway.trim().slice(0, 280) : "",
+    emotionalArc: typeof obj.emotionalArc === "string" ? obj.emotionalArc.trim().slice(0, 260) : "",
+    visualMetaphor: typeof obj.visualMetaphor === "string" ? obj.visualMetaphor.trim().slice(0, 260) : "",
+    visualWorld: {
+      colorMood: typeof vw.colorMood === "string" ? vw.colorMood.trim().slice(0, 160) : "",
+      lighting: typeof vw.lighting === "string" ? vw.lighting.trim().slice(0, 160) : "",
+      cameraLanguage: typeof vw.cameraLanguage === "string" ? vw.cameraLanguage.trim().slice(0, 160) : "",
+      recurringMotif: typeof vw.recurringMotif === "string" ? vw.recurringMotif.trim().slice(0, 180) : "",
+      styleDirective: typeof vw.styleDirective === "string" ? vw.styleDirective.trim().slice(0, 220) : "",
+      avoidCliches: typeof vw.avoidCliches === "string" ? vw.avoidCliches.trim().slice(0, 180) : undefined,
+    },
+    beatBlueprints,
+    directorModel,
+  };
+}
+
+async function runStoryMatchmakerViaHydrogen(params: {
+  sourceText: string;
+  mode: "topic" | "script" | "existing-beats";
+  angle: string;
+  sceneCount?: number;
+  existingBeats?: Array<{ narration: string; visualType?: string }>;
+  exactQuestion?: string;
+  referenceDna?: ServerReferenceDna | null;
+  recipeLabel?: string;
+  recipeBlueprint?: string;
+}): Promise<StoryMatchPlan | null> {
+  const normalizedSchema = toLowerJsonSchema(STORY_MATCH_SCHEMA);
+  const refBlock = formatReferenceDnaPrompt(params.referenceDna ?? null);
+  const questionBlock = params.exactQuestion
+    ? `MANDATORY OPENING QUESTION: Beat 0 MUST open verbatim with "${params.exactQuestion}", and the entire story arc must escalate toward a direct, unmistakable answer.`
+    : "";
+
+  const systemInstruction = `You are a dedicated Narrative Architect & Visual Matchmaking Director.
+Your ONLY job is to deeply understand the user's topic or script and design the MOST emotionally resonant, cinematically cohesive visual story plan for a 9:16 vertical short-form video.
+Rules:
+1. NEVER write abstract filler image prompts like "glowing neon network", "futuristic AI brain", "abstract technology background", or generic stock clichés.
+2. Every single **concreteVisualSubject** and **imagePrompt** must depict a SPECIFIC, FILMABLE, PHYSICAL scene, human gesture, real object, spatial contrast, or unmistakable visual metaphor that directly echoes what the narrator is saying at that exact second.
+3. Invent ONE cohesive **visualWorld** shared across the entire film (colorMood, lighting, cameraLanguage, recurringMotif, styleDirective, avoidCliches) so every generated picture feels shot by the same cinematographer on the same day.
+4. Vary **shotFraming** intentionally between adjacent shots (e.g., wide establishing -> intimate macro close-up -> over-the-shoulder -> stark overhead symmetry -> split tension) so cuts feel dynamic and alive.
+5. In **resonanceNote**, explicitly describe how each shot emotionally echoes, escalates, or contrasts with the previous shot and the spoken line.
+6. Choose **recommendedVisualType** honestly:
+   - "ai" whenever a vivid real-world photograph/illustration/metaphor makes the viewer FEEL the line.
+   - "motion" when kinetic typography, comparison, numbers, or structural flow makes the line click faster.
+   - "code" ONLY when actual code, commands, or technical syntax belongs on screen.
+7. Every **imagePrompt** MUST be rich, concrete, self-contained 9:16 vertical visual direction with subject, setting, lighting, shot framing, lens/texture feel, and "no embedded text, no watermarks".`;
+
+  let bodyContext = "";
+  if (params.mode === "existing-beats" && params.existingBeats && params.existingBeats.length > 0) {
+    const listed = params.existingBeats
+      .map((b, i) => `Beat ${i}: "${b.narration.slice(0, 260)}" (current: ${b.visualType || "ai"})`)
+      .join("\n");
+    bodyContext = `Re-match visuals for ALL ${params.existingBeats.length} existing narration beats below (return beatBlueprints with beatIndex 0..${params.existingBeats.length - 1} in exact order, keeping the story arc tight and every image deeply resonant with its spoken line):\n${listed}`;
+  } else if (params.mode === "script") {
+    bodyContext = `Analyze this user script (angle: ${params.angle}) and design a cohesive visual storytelling blueprint covering the script from beginning to end (${params.sceneCount ?? 10}–14 visual beats):\n"""\n${params.sourceText.slice(0, 9000)}\n"""`;
+  } else {
+    bodyContext = `Analyze this topic/idea (angle: ${params.angle}) and plan exactly ${params.sceneCount ?? 12} visual storytelling beats that turn this idea into an unforgettable mini-film:\n"""\n${params.sourceText.slice(0, 6000)}\n"""`;
+  }
+
+  const input = `${bodyContext}
+${params.recipeLabel ? `\nStorytelling Lens: "${params.recipeLabel}" — ${params.recipeBlueprint ?? ""}` : ""}
+${questionBlock}
+${refBlock}
+Return strictly valid JSON matching the schema.`;
+
+  const attempts: Array<{ model: string; thinkingLevel: "medium" | "low"; timeoutMs: number }> = [
+    { model: STORY_MATCH_MODEL_PRIMARY, thinkingLevel: "medium", timeoutMs: 42000 },
+    { model: STORY_MATCH_MODEL_FALLBACK, thinkingLevel: "low", timeoutMs: 32000 },
+  ];
+
+  for (const { model, thinkingLevel, timeoutMs } of attempts) {
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model,
+          input,
+          system_instruction: systemInstruction,
+          store: false,
+          generation_config: { thinking_level: thinkingLevel },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: normalizedSchema,
+          },
+        }),
+        timeoutMs,
+        model,
+      );
+      let rawText = (typeof interaction.output_text === "string" ? interaction.output_text : "").trim();
+      if (!rawText && Array.isArray(interaction.steps)) {
+        for (let i = interaction.steps.length - 1; i >= 0; i--) {
+          const step = interaction.steps[i];
+          if (step && "content" in step && Array.isArray(step.content)) {
+            const textPart = step.content
+              .slice()
+              .reverse()
+              .find((c) => c && typeof c === "object" && "type" in c && c.type === "text" && "text" in c && typeof c.text === "string");
+            if (textPart && "text" in textPart && typeof textPart.text === "string") {
+              rawText = textPart.text.trim();
+              break;
+            }
+          }
+        }
+      }
+      const parsed = parseJsonResponse(rawText);
+      const clean = sanitizeStoryMatchPlan(parsed, model);
+      if (clean) return clean;
+    } catch (err) {
+      console.warn(`[StoryDirector] ${model} failed:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return null;
+}
+
+function formatStoryMatchPlanPrompt(plan: StoryMatchPlan | null): string {
+  if (!plan) return "";
+  const beatLines = plan.beatBlueprints
+    .map(
+      (b) =>
+        `  - Beat ${b.beatIndex + 1} [${b.storyRole}] -> visualType="${b.recommendedVisualType}" | framing="${b.shotFraming}" | subject="${b.concreteVisualSubject}" | why="${b.whyThisVisual}" | resonance="${b.resonanceNote}" | imagePrompt="${b.imagePrompt}"`,
+    )
+    .join("\n");
+  return `\nAUTHORITATIVE STORY & VISUAL DIRECTOR BLUEPRINT (created by dedicated Stage-1 model ${plan.directorModel} — FOLLOW IT FAITHFULLY!):
+- Thesis: ${plan.thesis}
+- Tension: ${plan.tension}
+- Emotional Arc: ${plan.emotionalArc}
+- Takeaway: ${plan.takeaway}
+- Visual Metaphor: ${plan.visualMetaphor}
+- Shared Visual World: colorMood="${plan.visualWorld.colorMood}", lighting="${plan.visualWorld.lighting}", camera="${plan.visualWorld.cameraLanguage}", recurringMotif="${plan.visualWorld.recurringMotif}", style="${plan.visualWorld.styleDirective}", avoid="${plan.visualWorld.avoidCliches ?? "generic stock clichés"}"
+- Beat-by-Beat Visual Matchmaking:
+${beatLines}
+CRITICAL: Preserve each beat's visualType, rich concrete imagePrompt (woven seamlessly with the Shared Visual World!), visualReason (from "why"), visualKeywords, and imageStyle so every picture genuinely resonates with the exact spoken line and looks shot for the SAME film.\n`;
+}
+
+function mergeStoryMatchIntoPayload(
+  payload: Record<string, unknown>,
+  plan: StoryMatchPlan | null,
+): Record<string, unknown> {
+  if (!plan) return payload;
+  payload.storyBrief = {
+    thesis: plan.thesis,
+    tension: plan.tension,
+    takeaway: plan.takeaway,
+    emotionalArc: plan.emotionalArc,
+    visualMetaphor: plan.visualMetaphor,
+    visualWorld: plan.visualWorld,
+    directorModel: plan.directorModel,
+  };
+  if (Array.isArray(payload.beats)) {
+    payload.beats = (payload.beats as Array<Record<string, unknown>>).map((b, idx) => {
+      const bp = plan.beatBlueprints.find((item) => item.beatIndex === idx) ?? plan.beatBlueprints[idx];
+      if (!bp) return b;
+      const merged: Record<string, unknown> = {
+        ...b,
+        storyRole: bp.storyRole || b.storyRole,
+        shotFraming: bp.shotFraming || b.shotFraming,
+        resonanceNote: bp.resonanceNote || b.resonanceNote,
+        cameraMotion: bp.cameraMotion || b.cameraMotion,
+      };
+      if (b.visualType === "ai" && bp.imagePrompt) {
+        merged.prompt = bp.imagePrompt;
+      }
+      if (!merged.visualReason && bp.whyThisVisual) {
+        merged.visualReason = bp.whyThisVisual;
+      }
+      if (!merged.visualKeywords && bp.visualKeywords) {
+        merged.visualKeywords = bp.visualKeywords;
+      }
+      return merged;
+    });
+  }
+  return payload;
 }
 
 async function generateStructuredJson(
@@ -298,7 +927,7 @@ async function startServer() {
     }
   }, 5 * 60 * 1000).unref();
 
-  app.use(express.json({ limit: "15mb" }));
+  app.use(express.json({ limit: "25mb" }));
 
   app.get("/api/health", (_req: Request, res: Response) => {
     res.json({
@@ -471,8 +1100,16 @@ async function startServer() {
       const recentRecipes = Array.isArray(req.body?.recentRecipes)
         ? req.body.recentRecipes.filter((x: unknown): x is string => typeof x === "string").slice(0, 4)
         : [];
+      const exactQuestion = typeof req.body?.exactQuestion === "string" ? req.body.exactQuestion.trim().slice(0, 200) : "";
+      const referenceDna = sanitizeServerReferenceDna(req.body?.referenceDna);
 
-      const sceneCount = targetDurationSec === 35 ? 10 : targetDurationSec === 85 ? 16 : 13;
+      const minCut = referenceDna?.pacing?.minCutSec ?? 2.5;
+      const maxCut = referenceDna?.pacing?.maxCutSec ?? 5.5;
+      const avgCut = Math.max(2.2, Math.min(5.2, (minCut + maxCut) / 2));
+      const sceneCount = Math.max(
+        7,
+        Math.min(18, Math.round(targetDurationSec / avgCut) || (targetDurationSec === 35 ? 10 : targetDurationSec === 85 ? 16 : 13)),
+      );
       const wordsPerBeat = targetDurationSec === 35 ? "8-13" : targetDurationSec === 85 ? "12-18" : "10-15";
       const outroGuidance =
         outroStyle === "custom" && customOutro
@@ -490,10 +1127,32 @@ async function startServer() {
             ? "Honest Take / Verdict ('What everyone misses about this—and what actually matters')"
             : "Vivid Breakdown ('The real mechanism and human stakes behind how this works')";
 
+      const questionRule = exactQuestion
+        ? `\nMANDATORY QUESTION-FIRST STORYTELLING RULE:
+- The user's topic is a question: "${exactQuestion}"
+- Hook #1 ("text") AND Beat 1 ("narration") MUST START WITH THIS EXACT QUESTION VERBATIM: "${exactQuestion}"
+- Do NOT paraphrase, shorten, or replace that opening question.
+- Structure the entire storyboard as an escalating Question -> Answer narrative: Beat 1 asks the exact question verbatim, Beats 2..${sceneCount - 2} unfold tension, evidence, vivid contrast, and real stakes that build toward the answer, Beat ${sceneCount - 1} delivers the unmistakable direct answer, and Beat ${sceneCount} lands the signature closing reflection/CTA.\n`
+        : "";
+      const referenceBlock = formatReferenceDnaPrompt(referenceDna);
+
+      // Stage 1: Dedicated Story & Visual Matchmaking Director (gemini-4-hydrogen)
+      const storyPlan = await runStoryMatchmakerViaHydrogen({
+        sourceText: rawInput,
+        mode: "topic",
+        angle,
+        sceneCount,
+        exactQuestion,
+        referenceDna,
+        recipeLabel,
+        recipeBlueprint,
+      });
+      const storyDirectorBlock = formatStoryMatchPlanPrompt(storyPlan);
+
       const prompt = `You are a sharp documentary storyteller, creative director, and motion designer.
 YOUR #1 JOB: Deeply understand the user's SPECIFIC idea and tell an original, unforgettable, non-generic story about IT.
 NEVER use generic filler phrases ("the hidden shift", "game changer", "unlock your potential", "built for every idea", "in today's world"). NEVER copy cliché templates or force programming/business jargon onto unrelated topics!
-
+${questionRule}${referenceBlock}${storyDirectorBlock}
 STORYTELLING LENS (vary structure every run—seed #${generationSeed}):
 - Active Lens: "${recipeLabel}"
 - Narrative Approach: ${recipeBlueprint}
@@ -692,7 +1351,188 @@ D. Return **musicVibe** ("phonk"|"synthwave"|"lofi"), **audioRecommendation** (g
         required: ["hooks", "beats", "musicVibe", "audioRecommendation", "metadata"],
       });
 
-      res.json(parsed);
+      const payload = (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>;
+      if (exactQuestion) {
+        if (Array.isArray(payload.hooks) && payload.hooks.length > 0 && payload.hooks[0] && typeof payload.hooks[0] === "object") {
+          (payload.hooks[0] as Record<string, unknown>).text = exactQuestion;
+        }
+        if (Array.isArray(payload.beats) && payload.beats.length > 0 && payload.beats[0] && typeof payload.beats[0] === "object") {
+          (payload.beats[0] as Record<string, unknown>).narration = exactQuestion;
+          (payload.beats[0] as Record<string, unknown>).isColdOpen = true;
+        }
+      }
+      mergeStoryMatchIntoPayload(payload, storyPlan);
+      if (Array.isArray(payload.beats)) {
+        payload.beats = await autoChoreographBeats(
+          payload.beats as Array<Record<string, unknown>>,
+          payload.storyBrief && typeof payload.storyBrief === "object"
+            ? (payload.storyBrief as Record<string, unknown>)
+            : null,
+          referenceDna,
+          generationSeed,
+          6,
+        );
+      }
+
+      res.json(payload);
+    } catch (err) {
+      const { status, message } = getApiErrorStatus(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/ai/analyze-reference", async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: "GEMINI_API_KEY is not configured on the server." });
+        return;
+      }
+
+      const rawImages = Array.isArray(req.body?.images) ? req.body.images : [];
+      const videoMeta = req.body?.videoMeta && typeof req.body.videoMeta === "object"
+        ? (req.body.videoMeta as Record<string, unknown>)
+        : null;
+
+      const validImages = rawImages
+        .filter(
+          (img: unknown): img is { mimeType?: string; data: string } =>
+            Boolean(img && typeof img === "object" && typeof (img as Record<string, unknown>).data === "string"),
+        )
+        .slice(0, 10)
+        .map((img: { mimeType?: string; data: string }) => ({
+          mimeType: typeof img.mimeType === "string" && img.mimeType.startsWith("image/") ? img.mimeType : "image/jpeg",
+          data: img.data.replace(/^data:[^;]+;base64,/, ""),
+        }))
+        .filter((img: { mimeType: string; data: string }) => img.data.length > 32 && img.data.length < 4_500_000);
+
+      if (validImages.length === 0) {
+        res.status(400).json({ error: "Please provide at least one valid reference image or video keyframe." });
+        return;
+      }
+
+      const durationSec = Number(videoMeta?.durationSec) || 0;
+      const estimatedCuts = Number(videoMeta?.estimatedCuts) || 0;
+      const avgCutNote =
+        durationSec > 0 && estimatedCuts > 0
+          ? `Reference video metadata: duration ~${durationSec.toFixed(1)}s, detected ~${estimatedCuts} hard visual changes (~${(durationSec / Math.max(1, estimatedCuts + 1)).toFixed(1)}s avg per shot).`
+          : durationSec > 0
+            ? `Reference video metadata: duration ~${durationSec.toFixed(1)}s.`
+            : "Reference consists of static visual style inspiration images.";
+
+      const systemInstruction =
+        "You are a senior creative director extracting abstract STYLE DNA from reference video keyframes or images. Describe ONLY style, pacing, color harmony, typography feel, motion energy, and hook mechanics. NEVER transcribe or copy literal text, logos, brands, usernames, or exact subjects shown in the reference.";
+
+      const inputParts: Array<Record<string, unknown>> = [
+        {
+          type: "text",
+          text: `Study these ${validImages.length} reference frames and extract reusable Style DNA for creating ORIGINAL videos with similar polish, pacing, and motion energy.\n${avgCutNote}\nReturn hex colors (e.g. #0b1020) for palette background, surface, primaryText, accent, secondaryAccent. Pick energyLevel from: "calm", "balanced", "punchy", "kinetic".`,
+        },
+        ...validImages.map((img: { mimeType: string; data: string }) => ({
+          type: "image",
+          mime_type: img.mimeType,
+          data: img.data,
+        })),
+      ];
+
+      const raw = await generateMultimodalJsonViaInteractions(inputParts, systemInstruction, REFERENCE_DNA_SCHEMA);
+      const dna = sanitizeServerReferenceDna(raw);
+      if (!dna) {
+        res.status(502).json({ error: "Could not extract style DNA from reference media." });
+        return;
+      }
+      res.json({ dna });
+    } catch (err) {
+      const { status, message } = getApiErrorStatus(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/ai/choreograph-scene", async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: "GEMINI_API_KEY is not configured on the server." });
+        return;
+      }
+
+      const narration = typeof req.body?.narration === "string" ? req.body.narration.trim() : "";
+      if (!narration) {
+        res.status(400).json({ error: "Scene narration is required to choreograph motion." });
+        return;
+      }
+
+      const referenceDna = sanitizeServerReferenceDna(req.body?.referenceDna);
+      const scene = await choreographMotionSceneViaAI({
+        narration,
+        visualReason: typeof req.body?.visualReason === "string" ? req.body.visualReason : "",
+        conceptHint: typeof req.body?.conceptHint === "string" ? req.body.conceptHint : "",
+        prevNarration: typeof req.body?.prevNarration === "string" ? req.body.prevNarration : "",
+        nextNarration: typeof req.body?.nextNarration === "string" ? req.body.nextNarration : "",
+        storyBrief: req.body?.storyBrief && typeof req.body.storyBrief === "object"
+          ? (req.body.storyBrief as Record<string, unknown>)
+          : null,
+        referenceDna,
+        seed: Number(req.body?.seed) || Math.floor(Math.random() * 999999) + 1,
+      });
+
+      if (!scene) {
+        res.status(502).json({ error: "Could not generate a fresh motion scene. Please try again." });
+        return;
+      }
+
+      res.json({ motionScene: scene });
+    } catch (err) {
+      const { status, message } = getApiErrorStatus(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/ai/story-match", async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: "GEMINI_API_KEY is not configured on the server." });
+        return;
+      }
+
+      const rawBeats = Array.isArray(req.body?.beats) ? req.body.beats : [];
+      const existingBeats = rawBeats
+        .filter((b: unknown): b is Record<string, unknown> => Boolean(b && typeof b === "object"))
+        .map((b: Record<string, unknown>) => ({
+          narration: typeof b.narration === "string" ? b.narration.trim() : "",
+          visualType: typeof b.visualType === "string" ? b.visualType : "ai",
+        }))
+        .filter((b: { narration: string; visualType: string }) => b.narration.length > 0)
+        .slice(0, 18);
+
+      const sourceText =
+        typeof req.body?.sourceText === "string" && req.body.sourceText.trim().length > 0
+          ? req.body.sourceText.trim()
+          : existingBeats.map((b: { narration: string }) => b.narration).join(" ");
+
+      if (!sourceText || sourceText.length < 5) {
+        res.status(400).json({ error: "Provide a topic, script, or storyboard scenes to match visuals." });
+        return;
+      }
+
+      const angle = typeof req.body?.angle === "string" ? req.body.angle : "breakdown";
+      const exactQuestion = typeof req.body?.exactQuestion === "string" ? req.body.exactQuestion.trim().slice(0, 200) : "";
+      const referenceDna = sanitizeServerReferenceDna(req.body?.referenceDna);
+
+      const plan = await runStoryMatchmakerViaHydrogen({
+        sourceText,
+        mode: existingBeats.length > 0 ? "existing-beats" : "topic",
+        angle,
+        sceneCount: existingBeats.length || 12,
+        existingBeats,
+        exactQuestion,
+        referenceDna,
+      });
+
+      if (!plan) {
+        res.status(502).json({ error: "Story & Visual Director could not complete matchmaking. Please try again." });
+        return;
+      }
+
+      res.json({ plan });
     } catch (err) {
       const { status, message } = getApiErrorStatus(err);
       res.status(status).json({ error: message });
@@ -732,9 +1572,27 @@ D. Return **musicVibe** ("phonk"|"synthwave"|"lofi"), **audioRecommendation** (g
       const recipeBlueprint = typeof req.body?.recipeBlueprint === "string"
         ? req.body.recipeBlueprint.trim().slice(0, 600)
         : "Uncover the central tension in the script and pick earned, topic-native motion graphics.";
+      const exactQuestion = typeof req.body?.exactQuestion === "string" ? req.body.exactQuestion.trim().slice(0, 200) : "";
+      const referenceDna = sanitizeServerReferenceDna(req.body?.referenceDna);
+      const refBlock = formatReferenceDnaPrompt(referenceDna);
+      const qBlock = exactQuestion
+        ? `\n- If the script opens with a question, keep Beat 1 verbatim as: "${exactQuestion}".\n`
+        : "";
+
+      // Stage 1: Dedicated Story & Visual Matchmaking Director (gemini-4-hydrogen)
+      const storyPlan = await runStoryMatchmakerViaHydrogen({
+        sourceText: cleanedScript,
+        mode: "script",
+        angle,
+        exactQuestion,
+        referenceDna,
+        recipeLabel,
+        recipeBlueprint,
+      });
+      const storyDirectorBlock = formatStoryMatchPlanPrompt(storyPlan);
 
       const input = `Transform this user-provided script (angle: ${angle}) into a ready-to-render 9:16 vertical storyboard.
-
+${refBlock}${qBlock}${storyDirectorBlock}
 STORYTELLING LENS (seed #${generationSeed} · "${recipeLabel}"):
 - ${recipeBlueprint}
 - Never repeat generic filler or force copied visual tropes—every single visual choice must be earned by THAT exact line of the user's script!
@@ -917,7 +1775,24 @@ ${cleanedScript.slice(0, 10000)}
       };
 
       const parsed = await generateStructuredJsonViaInteractions(input, systemInstruction, schema);
-      res.json(parsed);
+      const payload = (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>;
+      if (exactQuestion && Array.isArray(payload.beats) && payload.beats.length > 0 && payload.beats[0] && typeof payload.beats[0] === "object") {
+        (payload.beats[0] as Record<string, unknown>).narration = exactQuestion;
+        (payload.beats[0] as Record<string, unknown>).isColdOpen = true;
+      }
+      mergeStoryMatchIntoPayload(payload, storyPlan);
+      if (Array.isArray(payload.beats)) {
+        payload.beats = await autoChoreographBeats(
+          payload.beats as Array<Record<string, unknown>>,
+          payload.storyBrief && typeof payload.storyBrief === "object"
+            ? (payload.storyBrief as Record<string, unknown>)
+            : null,
+          referenceDna,
+          generationSeed,
+          6,
+        );
+      }
+      res.json(payload);
     } catch (err) {
       const { status, message } = getApiErrorStatus(err);
       res.status(status).json({ error: message });

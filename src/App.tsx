@@ -43,6 +43,8 @@ import type {
   MotionAccent,
   MotionPreset,
   OpenVideoSession,
+  ReferenceAsset,
+  ReferenceStyleDNA,
   SavedVideoRecord,
   ScheduledPost,
   SfxType,
@@ -69,12 +71,21 @@ import {
   generatePublishMetadata,
   generateSceneImage,
   isLegacyBrokenImageUrl,
+  regenerateSceneMotion,
+  rematchStoryVisuals,
   stripSubtitleTimestamps,
   type DirectorStyleMode,
   type OutroStyle,
   type StoryBrief,
   type TargetDurationSec,
 } from './services/aiService';
+import { ReferenceStudio } from './components/ReferenceStudio';
+import {
+  detectQuestionTopic,
+  loadProjectReferences,
+  saveProjectReferenceAssets,
+  saveProjectReferenceDna,
+} from './services/referenceService';
 import {
   alignBeatsToAudio,
   generateGeminiVoiceover,
@@ -302,6 +313,13 @@ export default function App() {
   const [directorStyleMode, setDirectorStyleMode] = useState<DirectorStyleMode>('auto');
   const [storyBrief, setStoryBrief] = useState<StoryBrief | null>(null);
   const [activeLens, setActiveLens] = useState<string | null>(null);
+  const [referenceAssets, setReferenceAssets] = useState<ReferenceAsset[]>([]);
+  const [referenceDna, setReferenceDna] = useState<ReferenceStyleDNA | null>(null);
+  const [applyReferenceDna, setApplyReferenceDna] = useState(true);
+  const [regeneratingMotionBeatId, setRegeneratingMotionBeatId] = useState<string | null>(null);
+  const [motionErrors, setMotionErrors] = useState<Record<string, string>>({});
+  const [rematchingStory, setRematchingStory] = useState(false);
+  const [rematchError, setRematchError] = useState<string | null>(null);
 
   const [generatingScript, setGeneratingScript] = useState(false);
   const [generationStatus, setGenerationStatus] = useState<string | null>(null);
@@ -593,6 +611,49 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    const loaded = loadProjectReferences(activeProjectId);
+    setReferenceAssets(loaded.assets);
+    setReferenceDna(loaded.dna);
+    setApplyReferenceDna(loaded.applyDna);
+    setMotionErrors({});
+    setRematchError(null);
+    try {
+      const savedBrief = localStorage.getItem(`devcast_story_brief_${activeProjectId}`);
+      setStoryBrief(savedBrief ? (JSON.parse(savedBrief) as StoryBrief) : null);
+    } catch {
+      setStoryBrief(null);
+    }
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    try {
+      const key = `devcast_story_brief_${activeProjectId}`;
+      if (storyBrief) {
+        localStorage.setItem(key, JSON.stringify(storyBrief));
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, [activeProjectId, storyBrief]);
+
+  function handleReferenceAssetsChange(next: ReferenceAsset[]) {
+    setReferenceAssets(next);
+    saveProjectReferenceAssets(activeProjectId, next);
+  }
+
+  function handleReferenceDnaChange(next: ReferenceStyleDNA | null) {
+    setReferenceDna(next);
+    saveProjectReferenceDna(activeProjectId, next, applyReferenceDna);
+  }
+
+  function handleApplyReferenceDnaChange(next: boolean) {
+    setApplyReferenceDna(next);
+    saveProjectReferenceDna(activeProjectId, referenceDna, next);
+  }
+
   function handleSwitchSession(targetId: string) {
     if (targetId === activeProjectId) return;
     const synced = buildSyncedSessions(openSessions);
@@ -629,6 +690,10 @@ export default function App() {
     setSelectedBeatIdx(0);
     setStoryBrief(null);
     setActiveLens(null);
+    setReferenceAssets([]);
+    setReferenceDna(null);
+    setApplyReferenceDna(true);
+    setMotionErrors({});
     setImageNotices({});
     setGenerationStatus(null);
     setScriptError(null);
@@ -722,11 +787,13 @@ export default function App() {
     }
 
     setGeneratingScript(true);
-    setGenerationStatus(`Writing full ${targetDurationSec}s story arc with outro & sound plan...`);
+    setGenerationStatus(`Stage 1/2 · Story Director matching narrative & pictures for ${targetDurationSec}s arc...`);
     setScriptError(null);
     try {
       const groqKey = localStorage.getItem('dc_groq') || '';
       const pollinationsKey = localStorage.getItem('dc_pollinations') || '';
+      const detectedQuestion = detectQuestionTopic(project.rawInput);
+      const activeRefDna = applyReferenceDna ? referenceDna : null;
       const generated = await generateProjectFromPrompt(
         project.rawInput,
         project.angle,
@@ -738,6 +805,8 @@ export default function App() {
           outroStyle,
           customOutro,
           styleMode: directorStyleMode,
+          exactQuestion: detectedQuestion.isQuestion ? detectedQuestion.exactQuestion : undefined,
+          referenceDna: activeRefDna,
         },
       );
 
@@ -854,16 +923,20 @@ export default function App() {
     }
 
     setGeneratingScript(true);
-    setGenerationStatus('Analyzing your script & building timed scenes...');
+    setGenerationStatus('Stage 1/2 · Story Director analyzing script & matching resonant visuals...');
     setScriptError(null);
     try {
       const groqKey = localStorage.getItem('dc_groq') || '';
       const pollinationsKey = localStorage.getItem('dc_pollinations') || '';
+      const detectedQuestion = detectQuestionTopic(cleaned);
+      const activeRefDna = applyReferenceDna ? referenceDna : null;
       const generated = await generateProjectFromScript(cleaned, project.angle, pollinationsKey, {
         appendOutro: appendOutroToScript,
         outroStyle,
         customOutro,
         styleMode: directorStyleMode,
+        exactQuestion: detectedQuestion.isQuestion ? detectedQuestion.exactQuestion : undefined,
+        referenceDna: activeRefDna,
       });
 
       const nextBeats = generated.beats && generated.beats.length > 0 ? generated.beats : project.beats;
@@ -1028,6 +1101,86 @@ export default function App() {
       beats: prev.beats.map((b) => (b.id === beatId ? { ...b, ...patch } : b)),
     }));
     focusBeatInPreview(beatId);
+  }
+
+  async function handleRematchStoryVisuals() {
+    if (project.beats.length === 0 || rematchingStory) return;
+    setRematchingStory(true);
+    setRematchError(null);
+    setGenerationStatus('Story Director re-reading scenes & matching cohesive visuals...');
+    try {
+      const detectedQuestion = detectQuestionTopic(project.rawInput);
+      const sourceText =
+        project.rawInput.trim() || project.beats.map((b) => b.narration).join(' ');
+      const result = await rematchStoryVisuals({
+        sourceText,
+        beats: project.beats,
+        angle: project.angle,
+        exactQuestion: detectedQuestion.isQuestion ? detectedQuestion.exactQuestion : undefined,
+        referenceDna: applyReferenceDna ? referenceDna : null,
+      });
+
+      setStoryBrief(result.storyBrief);
+      const updatedPrompts: Array<{ id: string; prompt: string; style: ImageStyle; idx: number }> = [];
+
+      setProject((prev) => ({
+        ...prev,
+        beats: prev.beats.map((b, idx) => {
+          const bp =
+            result.beatBlueprints.find((item) => item.beatIndex === idx) ??
+            result.beatBlueprints[idx];
+          if (!bp) return b;
+          const nextType: VisualType =
+            bp.recommendedVisualType === 'ai' ||
+            bp.recommendedVisualType === 'motion' ||
+            bp.recommendedVisualType === 'code'
+              ? bp.recommendedVisualType
+              : b.visualType;
+          const nextStyle = (bp.imageStyle as ImageStyle | undefined) || b.imageStyle || 'cinematic';
+          const nextPrompt = nextType === 'ai' && bp.imagePrompt ? bp.imagePrompt : b.prompt;
+          if (nextType === 'ai' && nextPrompt) {
+            updatedPrompts.push({ id: b.id, prompt: nextPrompt, style: nextStyle, idx });
+          }
+          return {
+            ...b,
+            visualType: nextType,
+            storyRole: bp.storyRole || b.storyRole,
+            shotFraming: bp.shotFraming || b.shotFraming,
+            resonanceNote: bp.resonanceNote || b.resonanceNote,
+            cameraMotion: bp.cameraMotion || b.cameraMotion,
+            visualReason: bp.whyThisVisual || b.visualReason,
+            visualKeywords: bp.visualKeywords || b.visualKeywords,
+            prompt: nextPrompt,
+            imageStyle: nextStyle,
+            ...(nextType === 'motion' && !b.motionPreset ? { motionPreset: 'kinetic-title' as MotionPreset } : {}),
+          };
+        }),
+      }));
+
+      if (autoGenImages && updatedPrompts.length > 0) {
+        for (let i = 0; i < Math.min(updatedPrompts.length, 6); i += 1) {
+          const item = updatedPrompts[i];
+          setGenerationStatus(`Refreshing resonant image ${i + 1}/${Math.min(updatedPrompts.length, 6)}...`);
+          const res = await generateSceneImage({
+            prompt: item.prompt,
+            style: item.style,
+            engine: imageEngine,
+            seed: Math.floor(Math.random() * 90000) + item.idx * 31,
+          });
+          setProject((prev) => ({
+            ...prev,
+            beats: prev.beats.map((b) => (b.id === item.id ? { ...b, imageUrl: res.imageUrl } : b)),
+          }));
+        }
+      }
+      setGenerationStatus('Story Director finished matching visuals to every spoken line.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Visual matchmaking failed.';
+      setRematchError(msg);
+      setGenerationStatus(null);
+    } finally {
+      setRematchingStory(false);
+    }
   }
 
   async function handleRegenerateBeatImage(beat: Beat) {
@@ -1756,9 +1909,18 @@ export default function App() {
                         onChange={(e) =>
                           setProject((prev) => ({ ...prev, rawInput: e.target.value }))
                         }
-                        placeholder="Paste a TypeScript snippet, commit message, or explain what you shipped today..."
+                        placeholder="Ask a question (e.g. Why are agents better than bots?), paste a story, or share a technical idea..."
                         className="w-full rounded-lg border border-[#232c3b] bg-[#0a0e14] p-3 sm:p-3.5 text-base sm:text-sm text-[#f1f5f9] font-mono placeholder:text-[#475569] focus:border-[#3b82f6] focus:outline-none"
                       />
+                      {(() => {
+                        const q = detectQuestionTopic(project.rawInput);
+                        if (!q.isQuestion) return null;
+                        return (
+                          <p className="mt-1.5 text-[11px] text-[#60a5fa]">
+                            Question detected — video will open verbatim with: &ldquo;{q.exactQuestion}&rdquo;
+                          </p>
+                        );
+                      })()}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-lg border border-[#232c3b] bg-[#0a0e14]/70 p-3">
@@ -2063,26 +2225,60 @@ export default function App() {
                 </div>
               </section>
 
-              {/* Story Read — confirms the engine understood the user's actual idea */}
+              <ReferenceStudio
+                projectId={activeProjectId}
+                assets={referenceAssets}
+                dna={referenceDna}
+                applyDna={applyReferenceDna}
+                onAssetsChange={handleReferenceAssetsChange}
+                onDnaChange={handleReferenceDnaChange}
+                onApplyDnaChange={handleApplyReferenceDnaChange}
+              />
+
+              {/* Story Read — confirms the dedicated Story & Visual Director understood the idea */}
               {storyBrief && (
-                <section className="rounded-xl border border-[#232c3b] bg-[#11161f] p-4 space-y-2">
+                <section className="rounded-xl border border-[#232c3b] bg-[#11161f] p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-[#e2e8f0]">Story Read</span>
-                    {activeLens && (
-                      <span className="text-[#93c5fd] font-medium">Lens: {activeLens}</span>
-                    )}
+                    <span className="font-semibold text-[#e2e8f0]">Story Read &amp; Visual World</span>
+                    <span className="text-[#93c5fd] font-medium font-mono text-[11px]">
+                      {activeLens ? `Lens: ${activeLens}` : ''}
+                      {activeLens && storyBrief.directorModel ? ' · ' : ''}
+                      {storyBrief.directorModel ? `Director: ${storyBrief.directorModel}` : ''}
+                    </span>
                   </div>
                   {storyBrief.thesis && (
                     <p className="text-sm text-[#f1f5f9] leading-snug">{storyBrief.thesis}</p>
                   )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-[#94a3b8]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#94a3b8]">
                     {storyBrief.tension && (
                       <p><span className="text-[#cbd5e1] font-medium">Tension:</span> {storyBrief.tension}</p>
                     )}
                     {storyBrief.takeaway && (
                       <p><span className="text-[#cbd5e1] font-medium">Takeaway:</span> {storyBrief.takeaway}</p>
                     )}
+                    {storyBrief.emotionalArc && (
+                      <p className="sm:col-span-2"><span className="text-[#cbd5e1] font-medium">Arc:</span> {storyBrief.emotionalArc}</p>
+                    )}
                   </div>
+                  {storyBrief.visualWorld && (
+                    <div className="border-t border-[#232c3b] pt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-[#94a3b8]">
+                      {storyBrief.visualWorld.colorMood && (
+                        <p><span className="text-[#cbd5e1] font-medium">Color mood:</span> {storyBrief.visualWorld.colorMood}</p>
+                      )}
+                      {storyBrief.visualWorld.lighting && (
+                        <p><span className="text-[#cbd5e1] font-medium">Lighting:</span> {storyBrief.visualWorld.lighting}</p>
+                      )}
+                      {storyBrief.visualWorld.recurringMotif && (
+                        <p><span className="text-[#cbd5e1] font-medium">Recurring motif:</span> {storyBrief.visualWorld.recurringMotif}</p>
+                      )}
+                      {storyBrief.visualWorld.cameraLanguage && (
+                        <p><span className="text-[#cbd5e1] font-medium">Camera:</span> {storyBrief.visualWorld.cameraLanguage}</p>
+                      )}
+                      {storyBrief.visualWorld.styleDirective && (
+                        <p className="sm:col-span-2"><span className="text-[#cbd5e1] font-medium">Film direction:</span> {storyBrief.visualWorld.styleDirective}</p>
+                      )}
+                    </div>
+                  )}
                 </section>
               )}
 
@@ -2246,6 +2442,19 @@ export default function App() {
                   Apply consistent transitions &amp; SFX across all scenes:
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={rematchingStory}
+                    onClick={() => void handleRematchStoryVisuals()}
+                    className="min-h-[34px] sm:min-h-0 inline-flex items-center gap-1.5 rounded-md border border-[#3b82f6]/50 bg-[#3b82f6]/15 hover:bg-[#3b82f6]/25 disabled:opacity-50 px-2.5 py-1 text-[11px] font-semibold text-[#dbeafe] cursor-pointer transition-colors"
+                  >
+                    {rematchingStory ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3 h-3" />
+                    )}
+                    {rematchingStory ? 'Matching Visuals...' : 'Re-match Visuals'}
+                  </button>
                   {([
                     { id: 'editorial', label: 'Clean Editorial' },
                     { id: 'dynamic', label: 'Dynamic Creator' },
@@ -2267,6 +2476,9 @@ export default function App() {
                   ))}
                 </div>
               </div>
+              {rematchError && (
+                <p className="text-xs text-rose-400">{rematchError}</p>
+              )}
 
               {/* Focused Single-Scene Switcher (prev/next + compact mobile strip) */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
@@ -2494,11 +2706,20 @@ export default function App() {
                         }
                         className="w-full rounded-lg border border-[#232c3b] bg-[#0a0e14] p-3 text-base sm:text-sm text-[#f1f5f9] focus:border-[#3b82f6] focus:outline-none"
                       />
-                      {beat.visualReason && (
-                        <p className="text-[11px] text-[#93c5fd]/80 mt-1.5">
-                          Director note: {beat.visualReason}
-                          {beat.visualKeywords ? ` · Focus: ${beat.visualKeywords}` : ''}
-                        </p>
+                      {(beat.visualReason || beat.resonanceNote || beat.shotFraming) && (
+                        <div className="mt-1.5 space-y-0.5 text-[11px] text-[#93c5fd]/85">
+                          {beat.visualReason && (
+                            <p>
+                              {beat.storyRole ? `${beat.storyRole} · ` : ''}
+                              Director note: {beat.visualReason}
+                              {beat.shotFraming ? ` · ${beat.shotFraming}` : ''}
+                              {beat.visualKeywords ? ` · Focus: ${beat.visualKeywords}` : ''}
+                            </p>
+                          )}
+                          {beat.resonanceNote && (
+                            <p className="text-[#94a3b8]">Resonance: {beat.resonanceNote}</p>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -2720,33 +2941,103 @@ export default function App() {
                     ) : beat.visualType === 'motion' ? (
                       <div className="rounded-lg border border-[#3b82f6]/35 bg-[#0a0e14]/70 p-3.5 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#dbeafe] flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5" />
-                            Animated Motion Graphic
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {MOTION_ACCENT_OPTIONS.map((opt) => {
-                              const selected = (beat.motionAccent ?? 'indigo') === opt.id;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  title={`${opt.label} accent`}
-                                  onClick={() =>
-                                    handleUpdateBeat(beat.id, { motionAccent: opt.id })
-                                  }
-                                  className={`w-5 h-5 rounded-full ${opt.swatch} cursor-pointer transition-transform ${
-                                    selected ? 'ring-2 ring-white scale-110' : 'opacity-65 hover:opacity-100'
-                                  }`}
-                                />
-                              );
-                            })}
+                          <div className="min-w-0">
+                            <span className="text-xs font-semibold text-[#dbeafe] flex items-center gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                              {beat.motionScene ? 'AI-Authored Motion Scene' : 'Motion Graphic'}
+                            </span>
+                            {beat.motionScene?.concept && (
+                              <p className="text-[11px] text-[#94a3b8] truncate mt-0.5">
+                                {beat.motionScene.concept}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={regeneratingMotionBeatId === beat.id}
+                              onClick={() => {
+                                const beatIdx = project.beats.findIndex((b) => b.id === beat.id);
+                                setRegeneratingMotionBeatId(beat.id);
+                                setMotionErrors((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[beat.id];
+                                  return copy;
+                                });
+                                void regenerateSceneMotion(beat, {
+                                  prevNarration: beatIdx > 0 ? project.beats[beatIdx - 1]?.narration : undefined,
+                                  nextNarration:
+                                    beatIdx >= 0 && beatIdx + 1 < project.beats.length
+                                      ? project.beats[beatIdx + 1]?.narration
+                                      : undefined,
+                                  storyBrief,
+                                  referenceDna: applyReferenceDna ? referenceDna : null,
+                                })
+                                  .then((motionScene) => {
+                                    handleUpdateBeat(beat.id, { motionScene });
+                                  })
+                                  .catch((err) => {
+                                    setMotionErrors((prev) => ({
+                                      ...prev,
+                                      [beat.id]: err instanceof Error ? err.message : 'Motion regeneration failed.',
+                                    }));
+                                  })
+                                  .finally(() => {
+                                    setRegeneratingMotionBeatId((cur) => (cur === beat.id ? null : cur));
+                                  });
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-[#3b82f6]/50 bg-[#3b82f6]/15 hover:bg-[#3b82f6]/25 disabled:opacity-50 px-2.5 py-1 text-[11px] font-medium text-[#dbeafe] transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              {regeneratingMotionBeatId === beat.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3 h-3" />
+                              )}
+                              {regeneratingMotionBeatId === beat.id ? 'Choreographing...' : 'Regenerate Motion'}
+                            </button>
+                            <div className="flex items-center gap-1">
+                              {MOTION_ACCENT_OPTIONS.map((opt) => {
+                                const selected = (beat.motionAccent ?? 'indigo') === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    title={`${opt.label} accent`}
+                                    onClick={() =>
+                                      handleUpdateBeat(beat.id, { motionAccent: opt.id })
+                                    }
+                                    className={`w-4 h-4 rounded-full ${opt.swatch} cursor-pointer transition-transform ${
+                                      selected ? 'ring-2 ring-white scale-110' : 'opacity-65 hover:opacity-100'
+                                    }`}
+                                  />
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
 
+                        {motionErrors[beat.id] && (
+                          <p className="text-[11px] text-rose-400">{motionErrors[beat.id]}</p>
+                        )}
+
+                        {beat.motionScene && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#94a3b8]">
+                            <span className="font-mono tabular-nums">
+                              {beat.motionScene.layers.length} layers · {beat.motionScene.backgroundStyle}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateBeat(beat.id, { motionScene: undefined })}
+                              className="text-[#64748b] hover:text-[#cbd5e1] cursor-pointer"
+                            >
+                              Switch to preset fallback
+                            </button>
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                           {MOTION_PRESET_OPTIONS.map((preset) => {
-                            const active = (beat.motionPreset ?? 'kinetic-title') === preset.id;
+                            const active = !beat.motionScene && (beat.motionPreset ?? 'kinetic-title') === preset.id;
                             return (
                               <button
                                 key={preset.id}
@@ -2754,6 +3045,7 @@ export default function App() {
                                 onClick={() =>
                                   handleUpdateBeat(beat.id, {
                                     motionPreset: preset.id,
+                                    motionScene: undefined,
                                     ...(preset.id === 'code-wall'
                                       ? {
                                           motionHeadline:

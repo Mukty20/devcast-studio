@@ -9,19 +9,26 @@ import type {
   ImageStyle,
   MotionAccent,
   MotionPreset,
+  MotionSceneSpec,
   MusicVibe,
   PublishMetadata,
+  ReferenceStyleDNA,
   SfxType,
   StudioProject,
   TransitionType,
   VisualType,
+  VisualWorld,
 } from '../types/studio';
+import { sanitizeMotionScene } from '../engine/motionSceneRenderer';
 
 export interface StoryBrief {
   thesis: string;
   tension: string;
   takeaway: string;
+  emotionalArc?: string;
   visualMetaphor?: string;
+  visualWorld?: VisualWorld;
+  directorModel?: string;
 }
 
 export const MOTION_PRESET_OPTIONS: Array<{ id: MotionPreset; label: string; desc: string }> = [
@@ -715,6 +722,11 @@ interface RawAiBeat {
   chapterNumber?: string;
   focusSlot?: number;
   focusTotal?: number;
+  motionScene?: unknown;
+  storyRole?: string;
+  shotFraming?: string;
+  resonanceNote?: string;
+  cameraMotion?: string;
 }
 
 export type GeneratedProjectResult = Partial<StudioProject> & {
@@ -727,7 +739,10 @@ interface RawAiPayload {
     thesis?: string;
     tension?: string;
     takeaway?: string;
+    emotionalArc?: string;
     visualMetaphor?: string;
+    visualWorld?: Partial<VisualWorld>;
+    directorModel?: string;
   };
   hooks?: Array<{
     tag?: string;
@@ -913,6 +928,7 @@ function normalizeAiPayload(
   parsed: RawAiPayload,
   angle: ContentAngle,
   pollinationsKey?: string,
+  exactQuestion?: string,
 ): GeneratedProjectResult {
   const defaultFormulas = ['Stat Shock', 'Contrarian', 'Stakes', 'Open Loop'];
   const hooks: HookOption[] = Array.isArray(parsed.hooks)
@@ -1007,9 +1023,37 @@ function normalizeAiPayload(
           chapterNumber: b.chapterNumber?.trim() || undefined,
           focusSlot: Number.isFinite(Number(b.focusSlot)) && Number(b.focusSlot) > 0 ? Math.round(Number(b.focusSlot)) : undefined,
           focusTotal: Number.isFinite(Number(b.focusTotal)) && Number(b.focusTotal) > 0 ? Math.round(Number(b.focusTotal)) : undefined,
+          motionScene: sanitizeMotionScene(b.motionScene) ?? undefined,
+          storyRole: b.storyRole?.trim() || undefined,
+          shotFraming: b.shotFraming?.trim() || undefined,
+          resonanceNote: b.resonanceNote?.trim() || undefined,
+          cameraMotion: b.cameraMotion?.trim() || undefined,
         };
       })
     : [];
+
+  const cleanQuestion = exactQuestion?.trim();
+  if (cleanQuestion) {
+    if (hooks.length > 0) {
+      hooks[0] = { ...hooks[0], text: cleanQuestion, tag: 'Your Question' };
+    } else {
+      hooks.push({
+        tag: 'Your Question',
+        formula: 'Question Open',
+        text: cleanQuestion,
+        score: 94,
+        reason: 'Opens directly with the exact question the viewer wants answered.',
+        openLoop: 'Stay for the direct answer and why it matters.',
+      });
+    }
+    if (rawBeats.length > 0) {
+      rawBeats[0] = {
+        ...rawBeats[0],
+        narration: cleanQuestion,
+        isColdOpen: true,
+      };
+    }
+  }
 
   const beats = tightenBeatPacing(rawBeats);
   const metadata = normalizeMetadata(parsed.metadata);
@@ -1021,7 +1065,21 @@ function normalizeAiPayload(
           thesis: rawBrief.thesis?.trim() || '',
           tension: rawBrief.tension?.trim() || '',
           takeaway: rawBrief.takeaway?.trim() || '',
+          emotionalArc: rawBrief.emotionalArc?.trim() || undefined,
           visualMetaphor: rawBrief.visualMetaphor?.trim() || undefined,
+          directorModel: rawBrief.directorModel?.trim() || undefined,
+          visualWorld:
+            rawBrief.visualWorld &&
+            (rawBrief.visualWorld.colorMood || rawBrief.visualWorld.lighting || rawBrief.visualWorld.styleDirective)
+              ? {
+                  colorMood: rawBrief.visualWorld.colorMood?.trim() || '',
+                  lighting: rawBrief.visualWorld.lighting?.trim() || '',
+                  cameraLanguage: rawBrief.visualWorld.cameraLanguage?.trim() || '',
+                  recurringMotif: rawBrief.visualWorld.recurringMotif?.trim() || '',
+                  styleDirective: rawBrief.visualWorld.styleDirective?.trim() || '',
+                  avoidCliches: rawBrief.visualWorld.avoidCliches?.trim() || undefined,
+                }
+              : undefined,
         }
       : undefined;
 
@@ -1296,6 +1354,7 @@ function buildDeterministicFallback(
   recipe?: DirectorRecipe,
   outroStyle: OutroStyle = 'follow-question',
   customOutro?: string,
+  exactQuestion?: string,
 ): Partial<StudioProject> {
   const subject = extractSubject(rawInput);
   const code = extractCodeSnippet(rawInput);
@@ -1346,6 +1405,17 @@ function buildDeterministicFallback(
     };
   });
   hooks.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  if (exactQuestion && exactQuestion.trim()) {
+    const q = exactQuestion.trim();
+    hooks[0] = {
+      tag: 'Your Question',
+      formula: 'Question Open',
+      text: q,
+      score: 95,
+      reason: 'Starts verbatim with your exact question to hook curious viewers immediately.',
+      openLoop: 'Watch to get the direct answer.',
+    };
+  }
 
   const prompt1 =
     look === 'kinetic-dev'
@@ -1484,12 +1554,16 @@ export async function generateProjectFromPrompt(
     customOutro?: string;
     styleMode?: DirectorStyleMode;
     recipeId?: string;
+    exactQuestion?: string;
+    referenceDna?: ReferenceStyleDNA | null;
   },
 ): Promise<GeneratedProjectResult> {
   void geminiKey;
   const targetDurationSec = options?.targetDurationSec ?? 60;
   const outroStyle = options?.outroStyle ?? 'follow-question';
   const customOutro = options?.customOutro ?? '';
+  const exactQuestion = options?.exactQuestion?.trim() || undefined;
+  const referenceDna = options?.referenceDna ?? undefined;
   const { recipe, seed, recentRecipes } = pickDynamicDirectorRecipe(
     rawInput,
     options?.styleMode ?? 'auto',
@@ -1512,12 +1586,14 @@ export async function generateProjectFromPrompt(
         recipeBlueprint: recipe.promptBlueprint,
         recipeStyleFamily: recipe.styleFamily,
         recentRecipes,
+        exactQuestion,
+        referenceDna,
       }),
     });
 
     if (res.ok) {
       const data = (await res.json()) as RawAiPayload;
-      const normalized = normalizeAiPayload(data, angle, pollinationsKey);
+      const normalized = normalizeAiPayload(data, angle, pollinationsKey, exactQuestion);
       if (normalized.beats && normalized.beats.length > 0) {
         return {
           ...normalized,
@@ -1580,7 +1656,7 @@ export async function generateProjectFromPrompt(
     }
   }
 
-  return buildDeterministicFallback(rawInput, angle, pollinationsKey, recipe, outroStyle, customOutro);
+  return buildDeterministicFallback(rawInput, angle, pollinationsKey, recipe, outroStyle, customOutro, exactQuestion);
 }
 
 export function stripSubtitleTimestamps(raw: string): string {
@@ -1676,6 +1752,8 @@ export async function generateProjectFromScript(
     customOutro?: string;
     styleMode?: DirectorStyleMode;
     recipeId?: string;
+    exactQuestion?: string;
+    referenceDna?: ReferenceStyleDNA | null;
   },
 ): Promise<GeneratedProjectResult> {
   const cleaned = stripSubtitleTimestamps(rawScript);
@@ -1685,6 +1763,8 @@ export async function generateProjectFromScript(
   const appendOutro = options?.appendOutro !== false;
   const outroStyle = options?.outroStyle ?? 'follow-question';
   const customOutro = options?.customOutro ?? '';
+  const exactQuestion = options?.exactQuestion?.trim() || undefined;
+  const referenceDna = options?.referenceDna ?? undefined;
   const { recipe, seed, recentRecipes } = pickDynamicDirectorRecipe(
     cleaned,
     options?.styleMode ?? 'auto',
@@ -1707,12 +1787,14 @@ export async function generateProjectFromScript(
         recipeBlueprint: recipe.promptBlueprint,
         recipeStyleFamily: recipe.styleFamily,
         recentRecipes,
+        exactQuestion,
+        referenceDna,
       }),
     });
 
     if (res.ok) {
       const data = (await res.json()) as RawAiPayload;
-      const normalized = normalizeAiPayload(data, angle, pollinationsKey);
+      const normalized = normalizeAiPayload(data, angle, pollinationsKey, exactQuestion);
       if (normalized.beats && normalized.beats.length > 0) {
         return {
           ...normalized,
@@ -1743,6 +1825,132 @@ export async function generateProjectFromScript(
       appendOutro,
       recipe.outroPreset,
     ),
+  };
+}
+
+export async function regenerateSceneMotion(
+  beat: Beat,
+  context: {
+    prevNarration?: string;
+    nextNarration?: string;
+    storyBrief?: StoryBrief | null;
+    referenceDna?: ReferenceStyleDNA | null;
+  },
+): Promise<MotionSceneSpec> {
+  const res = await fetch('/api/ai/choreograph-scene', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      narration: beat.narration,
+      visualReason: beat.visualReason,
+      conceptHint: beat.motionHeadline,
+      prevNarration: context.prevNarration,
+      nextNarration: context.nextNarration,
+      storyBrief: context.storyBrief ?? null,
+      referenceDna: context.referenceDna ?? null,
+      seed: Math.floor(Math.random() * 999999) + 1,
+    }),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    let msg = `Motion regeneration failed (${res.status})`;
+    try {
+      const parsed = JSON.parse(txt);
+      if (parsed?.error) msg = parsed.error;
+    } catch {
+      if (txt) msg = txt.slice(0, 140);
+    }
+    throw new Error(msg);
+  }
+  const data = (await res.json()) as { motionScene?: unknown };
+  const clean = sanitizeMotionScene(data?.motionScene);
+  if (!clean) {
+    throw new Error('AI returned an empty motion blueprint. Please try again.');
+  }
+  return clean;
+}
+
+export interface StoryMatchBeatBlueprint {
+  beatIndex: number;
+  storyRole: string;
+  recommendedVisualType: VisualType;
+  imageStyle?: string;
+  shotFraming: string;
+  cameraMotion?: string;
+  concreteVisualSubject: string;
+  whyThisVisual: string;
+  resonanceNote: string;
+  imagePrompt: string;
+  visualKeywords?: string;
+}
+
+export interface StoryMatchPlanResult {
+  storyBrief: StoryBrief;
+  beatBlueprints: StoryMatchBeatBlueprint[];
+}
+
+export async function rematchStoryVisuals(params: {
+  sourceText: string;
+  beats: Beat[];
+  angle: ContentAngle;
+  exactQuestion?: string;
+  referenceDna?: ReferenceStyleDNA | null;
+}): Promise<StoryMatchPlanResult> {
+  const res = await fetch('/api/ai/story-match', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sourceText: params.sourceText,
+      angle: params.angle,
+      exactQuestion: params.exactQuestion,
+      referenceDna: params.referenceDna ?? null,
+      beats: params.beats.map((b) => ({
+        narration: b.narration,
+        visualType: b.visualType,
+      })),
+    }),
+  });
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    let msg = `Visual matchmaking failed (${res.status})`;
+    try {
+      const parsed = JSON.parse(txt);
+      if (parsed?.error) msg = parsed.error;
+    } catch {
+      if (txt) msg = txt.slice(0, 140);
+    }
+    throw new Error(msg);
+  }
+
+  const data = (await res.json()) as {
+    plan?: {
+      thesis?: string;
+      tension?: string;
+      takeaway?: string;
+      emotionalArc?: string;
+      visualMetaphor?: string;
+      visualWorld?: VisualWorld;
+      directorModel?: string;
+      beatBlueprints?: StoryMatchBeatBlueprint[];
+    };
+  };
+  const plan = data?.plan;
+  if (!plan || !Array.isArray(plan.beatBlueprints) || plan.beatBlueprints.length === 0) {
+    throw new Error('Story Director returned an empty visual plan. Please try again.');
+  }
+
+  return {
+    storyBrief: {
+      thesis: plan.thesis?.trim() || '',
+      tension: plan.tension?.trim() || '',
+      takeaway: plan.takeaway?.trim() || '',
+      emotionalArc: plan.emotionalArc?.trim() || undefined,
+      visualMetaphor: plan.visualMetaphor?.trim() || undefined,
+      visualWorld: plan.visualWorld,
+      directorModel: plan.directorModel?.trim() || undefined,
+    },
+    beatBlueprints: plan.beatBlueprints,
   };
 }
 
